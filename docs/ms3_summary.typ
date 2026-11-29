@@ -23,9 +23,10 @@
 
 = What I achieved in this milestone
 
-- *What works now.* A training pipeline reads the feature store at one pinned dataset revision, trains one LightGBM model for all ten horizons, compares it per horizon with both baselines, logs the run to W&B and registers the model. A weekly GitHub Actions job retrains it from scratch, and a gate decides whether it becomes the new champion.
+- *What works now.* A training pipeline reads the feature store at one pinned dataset revision, trains one LightGBM model for all ten horizons, compares it per horizon with both baselines, logs the run to MLflow and registers the model in the MLflow Model Registry on DagsHub. A weekly GitHub Actions job retrains it from scratch, and a gate decides whether it becomes the new champion.
 - *Result.* Tested once on 2026 (3155 rows, revision `cae98fa`), the model has an MAE of 0.19 to 0.23 kg/day. Climatology, the better baseline, has 0.25. The model meets the success criterion of the proposal at every horizon. In March to September it reaches 0.230 against 0.297 for climatology.
 - *Key decisions:*
+  - MLflow on DagsHub instead of W&B from the proposal. I could not sign in to W&B, and the support has not solved it yet. MLflow is the other tool the project allows, DagsHub hosts it for free for public repositories, and the registry has the alias `champion` that the gate moves.
   - Two protocols. The evaluation protocol searches the parameters on the CV of 2024 to 2025 and tests once on 2026. The weekly retrain uses these parameters frozen in `configs/model.json`, so a weekly run is fast, deterministic and explainable.
   - Train on `label_clean`, but evaluate and gate on the raw `label`, so a flagged day still counts as an error.
   - L1 objective (the metric is MAE), fixed seed and deterministic mode. Two runs on the same revision give the same model and the same parameters.
@@ -35,7 +36,7 @@
   - The weekly gate needs 200 season rows in its holdout, which it gets only from about late March. Polling ends on 10.01.2027, so the only champion in this project is the first model from the evaluation protocol, trained up to 2025.
   - The 2026 test is not untouched in the strict sense, because I had looked at the baselines on it before.
   - Almost all of the gain comes from the weather forecast. Without the weather features the model falls back to the level of climatology (0.247), and the momentum features add nothing measurable (`--mode ablation`).
-- *Look at first.* `src/nectarflow/training/train.py` and `gate.py`, `.github/workflows/train.yml`, `tests/test_training.py`, the W&B project `nectarflow`.
+- *Look at first.* `src/nectarflow/training/train.py` and `gate.py`, `.github/workflows/train.yml`, `tests/test_training.py`, the MLflow experiment `nectarflow` and the registered model `nectarflow-forecast` on DagsHub.
 
 = Response to MS2 reviews
 

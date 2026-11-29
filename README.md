@@ -11,7 +11,7 @@
 | **MS2 summary & review response** | [docs/ms2_summary.pdf](docs/ms2_summary.pdf) |
 | **MS3 summary & review response** | [docs/ms3_summary.pdf](docs/ms3_summary.pdf) |
 | **Feature store** | [Whalesharkking/nectarflow-features](https://huggingface.co/datasets/Whalesharkking/nectarflow-features) (Hugging Face dataset) |
-| **Experiments & model registry** | W&B project `nectarflow`, registry collection `nectarflow-forecast` with alias `champion` |
+| **Experiments & model registry** | MLflow on [DagsHub](https://dagshub.com/Whalesharkking/mlops), experiment `nectarflow`, registered model `nectarflow-forecast` with alias `champion` |
 
 ## What it predicts
 
@@ -40,7 +40,7 @@ flowchart LR
   O --> FP
   FP["Feature pipeline<br/>daily 08:30 UTC + backfill<br/>GitHub Actions"] -->|"features + labels"| FS[("Feature store<br/>Parquet on HF Hub")]
   FS -->|"read"| TP["Training pipeline<br/>weekly, LightGBM"]
-  TP -->|"challenger"| MR[("Model registry<br/>W&B")]
+  TP -->|"challenger"| MR[("Model registry<br/>MLflow on DagsHub")]
   MR -->|"load champion"| IP["Inference pipeline<br/>daily batch"]
   FS -.->|"features at t0"| IP
   IP --> UI["Gradio UI<br/>HF Spaces"]
@@ -50,7 +50,7 @@ flowchart LR
 |---|---|
 | Feature pipeline (daily + backfill) | Done in MS2, see [`src/nectarflow/features/`](src/nectarflow/features/) |
 | Feature store (Parquet on HF Hub) | Done in MS2, layout in [Feature store](#feature-store) |
-| Training pipeline + W&B registry | Done in MS3, see [`src/nectarflow/training/`](src/nectarflow/training/) |
+| Training pipeline + MLflow registry | Done in MS3, see [`src/nectarflow/training/`](src/nectarflow/training/) |
 | Inference pipeline + Gradio UI | Planned for MS4 |
 
 ## Data sources & permission to use
@@ -139,7 +139,7 @@ Every upload is one commit on the Hub, so every run creates a new dataset revisi
 
 ## Training pipeline
 
-The training pipeline reads the feature store at one pinned dataset revision, trains one LightGBM model for all ten horizons (*h* is a feature), evaluates it per horizon against both baselines, logs everything to W&B and registers the model. Code is in [`src/nectarflow/training/`](src/nectarflow/training/).
+The training pipeline reads the feature store at one pinned dataset revision, trains one LightGBM model for all ten horizons (*h* is a feature), evaluates it per horizon against both baselines, logs everything to MLflow and registers the model. Code is in [`src/nectarflow/training/`](src/nectarflow/training/).
 
 | Step | Module | What it does |
 |---|---|---|
@@ -147,7 +147,7 @@ The training pipeline reads the feature store at one pinned dataset revision, tr
 | Split | [`cv.py`](src/nectarflow/training/cv.py) | Expanding-window folds over issue dates, one block per month April to September 2025, 10 days gap before each block, all ten rows of an issue date in one fold |
 | Evaluate | [`evaluate.py`](src/nectarflow/training/evaluate.py) | MAE per horizon with row counts for persistence, climatology and the model, all on the same rows, plus the success criterion |
 | Gate | [`gate.py`](src/nectarflow/training/gate.py) | Decides on promotion, see below |
-| Register | [`registry.py`](src/nectarflow/training/registry.py) | Logs the model as W&B artifact and links it to the registry. Only the gate moves the alias `champion` |
+| Register | [`registry.py`](src/nectarflow/training/registry.py) | Logs the model as artifact of its MLflow run and registers it as a new version of `nectarflow-forecast`. Only the gate moves the alias `champion` |
 | Train | [`train.py`](src/nectarflow/training/train.py) | Entry point for both protocols |
 
 **Two protocols**
@@ -201,9 +201,11 @@ uv run python -m nectarflow.training.evaluate --until 2026-11-23 --revision cae9
 # training: evaluation protocol (search, test on 2026) and the weekly retrain
 uv run python -m nectarflow.training.train --mode eval --revision cae98fabe29d48c27b70249432dca552062ae6af
 uv run python -m nectarflow.training.train --mode retrain
-# feature ablation on 2026 with the frozen config (no W&B needed)
+# feature ablation on 2026 with the frozen config (no MLflow needed)
 uv run python -m nectarflow.training.train --mode ablation --revision cae98fabe29d48c27b70249432dca552062ae6af
-# without a W&B account: W&B offline and a local registry in DATA_DIR/registry
+# without a DagsHub account, MLflow file store with registry in DATA_DIR/mlruns
+# (eval first, a retrain needs a champion)
+uv run python -m nectarflow.training.train --mode eval --offline
 uv run python -m nectarflow.training.train --mode retrain --offline
 
 # label quality from the as-of archive
@@ -218,11 +220,12 @@ docker run --rm --env-file .env nectarflow:dev --start 2024-03-14
 | Variable | Purpose |
 |---|---|
 | `HF_TOKEN` | write access to the feature-store dataset (training only reads, the dataset is public) |
-| `WANDB_API_KEY` | W&B experiment tracking and model registry (training only) |
+| `MLFLOW_TRACKING_URI` | MLflow server for tracking and registry, `https://dagshub.com/<user>/<repo>.mlflow` (training only) |
+| `MLFLOW_TRACKING_USERNAME`, `MLFLOW_TRACKING_PASSWORD` | DagsHub user and access token for MLflow |
 | `HF_DATASET_REPO` | dataset repo id, e.g. `user/nectarflow-features` |
 | `DATA_DIR` | local working directory (default `data/`, gitignored) |
 
-Secrets live only in `.env` (gitignored) locally and in GitHub Secrets in CI. `HF_DATASET_REPO` is a GitHub repository variable.
+Secrets live only in `.env` (gitignored) locally and in GitHub Secrets in CI. `HF_DATASET_REPO`, `MLFLOW_TRACKING_URI` and `MLFLOW_TRACKING_USERNAME` are GitHub repository variables, the DagsHub token is the secret `MLFLOW_TRACKING_PASSWORD`.
 
 ## Schedule
 
@@ -269,7 +272,7 @@ Tests, lint and format check run without network in CI on every push:
 - [`test_pipeline.py`](tests/test_pipeline.py) also checks that a failed scale count leaves only an empty value, that a missing label of t0−2 is flagged while the features are still written and the job then exits with an error, and that the run uploads what it has even if HiveWatch fails.
 - [`test_hivewatch.py`](tests/test_hivewatch.py) checks the retry on outages and the immediate failure on client errors.
 - [`test_quality.py`](tests/test_quality.py) checks the missing-label shares and the label changes from as-of snapshots.
-- [`test_training.py`](tests/test_training.py) runs the training pipeline on synthetic data. It checks the join on `target_date` with final labels only, the pinned revision, that CV folds never share a target and keep issue dates whole, that all predictors are scored on the same rows, every branch of the gate and the refusal of a champion that saw the holdout. Both protocols run end to end with a local registry. The champion alias follows the gate, a second evaluation never replaces the champion, a retrain without champion stops, and two fits give the same predictions. The W&B registry is tested with a fake API, only a "not found" counts as no champion.
+- [`test_training.py`](tests/test_training.py) runs the training pipeline on synthetic data. It checks the join on `target_date` with final labels only, the pinned revision, that CV folds never share a target and keep issue dates whole, that all predictors are scored on the same rows, every branch of the gate and the refusal of a champion that saw the holdout. Both protocols run end to end against a local MLflow store with the real registry code. The champion alias follows the gate, a second evaluation never replaces the champion, a retrain without champion stops, and two fits give the same predictions. Only a missing model or alias counts as no champion, a server error is raised, and one run holds at most one model.
 - [`test_store.py`](tests/test_store.py) checks the upload to the Hub with a fake API. Written files and the dataset card go up in one commit, files already on the Hub are skipped and local mode never uploads.
 
 ## Repository layout
@@ -290,7 +293,7 @@ src/nectarflow/
     cv.py               expanding-window folds and gate holdout over issue dates
     evaluate.py         MAE per horizon for baselines and model, success criterion
     gate.py             champion/challenger gate
-    registry.py         W&B registry (local registry for tests and offline runs)
+    registry.py         MLflow model registry (plus a plain folder registry)
     train.py            entry point for evaluation and weekly retrain
 configs/model.json      frozen model parameters from the evaluation protocol
 tests/                  unit tests (run in CI)
