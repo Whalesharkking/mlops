@@ -4,16 +4,18 @@ import json
 from datetime import date, timedelta
 from types import SimpleNamespace
 
+import mlflow
 import numpy as np
 import pandas as pd
 import pytest
-import wandb
+from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import TEMPORARILY_UNAVAILABLE
 
 from nectarflow.common.config import FEATURE_COLUMNS, GAP_DAYS, GATE_MIN_GAIN_KG, GATE_MIN_ROWS, HORIZONS
 from nectarflow.features import store as fs
 from nectarflow.training import cv, data, gate, train
 from nectarflow.training.evaluate import gate_scores, mae_table, scoring_mask, success_criterion
-from nectarflow.training.registry import LocalRegistry
+from nectarflow.training.registry import LocalRegistry, MlflowRegistry
 
 FIRST, LAST = date(2024, 3, 14), date(2026, 9, 30)
 
@@ -65,10 +67,25 @@ def frame(store_root):
 
 
 @pytest.fixture
-def run():
-    r = wandb.init(mode="disabled")
-    yield r
-    r.finish()
+def tracking(tmp_path, monkeypatch):
+    """A fresh local MLflow file store per test, tracking and registry, no network."""
+    monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
+    monkeypatch.setenv("MLFLOW_DISABLE_TELEMETRY", "true")
+    uri = (tmp_path / "mlruns").as_uri()
+    before = mlflow.get_tracking_uri(), mlflow.get_registry_uri()
+    mlflow.set_tracking_uri(uri)
+    mlflow.set_registry_uri(uri)
+    mlflow.set_experiment("test")
+    yield uri
+    mlflow.end_run()
+    mlflow.set_tracking_uri(before[0])  # no global MLflow state leaks into other tests
+    mlflow.set_registry_uri(before[1])
+
+
+@pytest.fixture
+def run(tracking):
+    with mlflow.start_run() as r:
+        yield r
 
 
 # --- reader (E1) ---------------------------------------------------------------------
@@ -239,55 +256,57 @@ def test_gate_refuses_a_champion_that_saw_the_holdout():
 # --- both protocols end to end -------------------------------------------------------
 
 
-def test_eval_then_retrain(frame, store_root, tmp_path, run):
-    registry = LocalRegistry(tmp_path / "registry")
+def test_eval_then_retrain(frame, store_root, tmp_path, tracking):
+    registry = MlflowRegistry(tmp_path / "cache")
     params_path = tmp_path / "model.json"
 
-    decision = train.run_eval(
-        frame,
-        store_root,
-        "rev1",
-        registry,
-        run,
-        trials=2,
-        timeout_s=60,
-        params_path=params_path,
-        workdir=tmp_path / "eval",
-    )
+    # Each protocol is its own MLflow run.
+    with mlflow.start_run():
+        decision = train.run_eval(
+            frame,
+            store_root,
+            "rev1",
+            registry,
+            trials=2,
+            timeout_s=60,
+            params_path=params_path,
+            workdir=tmp_path / "eval",
+        )
     assert decision.promote, decision.reason  # learnable data: beats both baselines
     champion = registry.champion()
-    assert champion.version == "v0"
+    assert champion.version == "v1"
     assert champion.meta["feature_columns"] == FEATURE_COLUMNS
     assert champion.meta["train_end"] == "2025-12-31" and champion.meta["data_revision"] == "rev1"
     config = train.ModelConfig.load(params_path)
     assert json.loads(params_path.read_text())["data_revision"] == "rev1"
 
     # Retrain at the end of September: the holdout is August and September (season rows).
-    # Each protocol is its own W&B run.
-    retrain_run = wandb.init(mode="disabled")
-    decision = train.run_retrain(
-        frame, store_root, "rev2", registry, retrain_run, config=config, workdir=tmp_path / "retrain"
-    )
-    retrain_run.finish()
-    assert (tmp_path / "registry" / "v1" / "model.json").exists()  # every challenger is registered
+    with mlflow.start_run() as retrain_run:
+        decision = train.run_retrain(
+            frame, store_root, "rev2", registry, config=config, workdir=tmp_path / "retrain"
+        )
+    client = mlflow.MlflowClient()
+    v2 = client.get_model_version("nectarflow-forecast", "2")  # every challenger is registered
+    assert v2.run_id == retrain_run.info.run_id and v2.tags["data_revision"] == "rev2"
     assert "season rows" not in decision.reason
-    assert registry.champion().version == ("v1" if decision.promote else "v0")  # alias follows the gate
+    assert registry.champion().version == ("v2" if decision.promote else "v1")  # alias follows the gate
+    logged = client.get_run(retrain_run.info.run_id).data
+    assert logged.params["mode"] == "retrain" and logged.tags["promoted"] == str(decision.promote)
+    assert "gate_mae_challenger" in logged.metrics
 
     # A second evaluation run never replaces an existing champion.
     before = registry.champion().version
-    eval_run = wandb.init(mode="disabled")
-    again = train.run_eval(
-        frame,
-        store_root,
-        "rev3",
-        registry,
-        eval_run,
-        trials=1,
-        timeout_s=60,
-        params_path=tmp_path / "model2.json",
-        workdir=tmp_path / "eval2",
-    )
-    eval_run.finish()
+    with mlflow.start_run():
+        again = train.run_eval(
+            frame,
+            store_root,
+            "rev3",
+            registry,
+            trials=1,
+            timeout_s=60,
+            params_path=tmp_path / "model2.json",
+            workdir=tmp_path / "eval2",
+        )
     assert not again.promote and registry.champion().version == before
 
     # Reproducible: same data, same config, same predictions.
@@ -300,7 +319,7 @@ def test_retrain_refuses_to_run_without_a_champion(frame, store_root, tmp_path, 
     config = train.ModelConfig({"num_leaves": 7}, 20, False)
     with pytest.raises(gate.GateError, match="no champion"):
         train.run_retrain(
-            frame, store_root, "rev", LocalRegistry(tmp_path / "r"), run, config=config, workdir=tmp_path
+            frame, store_root, "rev", LocalRegistry(tmp_path / "r"), config=config, workdir=tmp_path
         )
 
 
@@ -310,64 +329,102 @@ def test_retrain_refuses_a_champion_trained_on_the_holdout(frame, store_root, tm
     booster = train.fit(frame, config.params, 20, None, False)  # trained on everything
     registry.register(train.save_model(booster, frame, tmp_path / "m"), promote=True)
     with pytest.raises(gate.GateError):
-        train.run_retrain(frame, store_root, "rev", registry, run, config=config, workdir=tmp_path / "w")
+        train.run_retrain(frame, store_root, "rev", registry, config=config, workdir=tmp_path / "w")
 
 
-# --- W&B registry (mocked, no network) -----------------------------------------------
+# --- MLflow registry (local file store, no network) ------------------------------------
 
 
-class FakeArtifact:
-    def __init__(self, name, type, metadata):
-        self.metadata, self.version, self.files = metadata, "v7", []
-
-    def add_dir(self, path):
-        self.files.append(path)
-
-    def wait(self):
-        return self
+def _model_dir(tmp_path, name, **meta):
+    model = tmp_path / name
+    model.mkdir()
+    (model / "model.txt").write_text("booster")
+    (model / "model.json").write_text(json.dumps({"train_end": "2025-12-31", **meta}))
+    return model
 
 
-class FakeRun:
-    def __init__(self):
-        self.links = []
-
-    def log_artifact(self, artifact):
-        self.logged = artifact
-
-    def link_artifact(self, artifact, target, aliases):
-        self.links.append((target, aliases))
-        return artifact
+def test_mlflow_registry_without_champion(tmp_path, run):
+    registry = MlflowRegistry(tmp_path / "cache")
+    assert registry.champion() is None  # no registered model yet
+    registry.register(_model_dir(tmp_path, "m"), promote=False)
+    assert registry.champion() is None  # registered, but no alias
 
 
-def wandb_registry(monkeypatch, tmp_path, error=None):
-    from nectarflow.training import registry as reg
+def test_mlflow_registry_moves_the_alias_only_on_promotion(tmp_path, tracking):
+    registry = MlflowRegistry(tmp_path / "cache")
 
-    class FakeApi:
-        def artifact(self, name):
-            raise error
+    def register(name, promote):
+        with mlflow.start_run():  # one model per run, like the pipeline
+            return registry.register(_model_dir(tmp_path, name, data_revision=name), promote=promote)
 
-    monkeypatch.setattr(wandb, "Api", FakeApi)
-    monkeypatch.setattr(wandb, "Artifact", FakeArtifact)
-    return reg.WandbRegistry(FakeRun(), tmp_path)
+    assert register("r1", promote=True) == "v1"
+    assert register("r2", promote=False) == "v2"
+    champion = registry.champion()
+    assert champion.version == "v1" and champion.meta["data_revision"] == "r1"
+    assert (champion.path / "model.txt").read_text() == "booster"  # downloaded from its run
+    register("r3", promote=True)
+    assert registry.champion().version == "v3"
 
 
-def test_wandb_registry_without_champion(monkeypatch, tmp_path):
-    error = wandb.errors.CommError("artifact membership 'champion' not found in 'org/wandb-registry-model'")
-    assert wandb_registry(monkeypatch, tmp_path, error).champion() is None
+def test_mlflow_registry_refuses_a_second_model_in_one_run(tmp_path, run):
+    registry = MlflowRegistry(tmp_path / "cache")
+    registry.register(_model_dir(tmp_path, "a"), promote=False)
+    with pytest.raises(RuntimeError, match="already holds"):
+        registry.register(_model_dir(tmp_path, "b"), promote=False)
 
 
-def test_wandb_registry_does_not_hide_other_errors(monkeypatch, tmp_path):
-    registry = wandb_registry(monkeypatch, tmp_path, wandb.errors.CommError("HTTP 503 service unavailable"))
-    with pytest.raises(wandb.errors.CommError):
+def test_mlflow_registry_does_not_hide_other_errors(tmp_path, run, monkeypatch):
+    registry = MlflowRegistry(tmp_path / "cache")
+
+    def unavailable(name):
+        raise MlflowException("HTTP 503 service unavailable", error_code=TEMPORARILY_UNAVAILABLE)
+
+    monkeypatch.setattr(registry.client, "get_registered_model", unavailable)
+    with pytest.raises(MlflowException):
         registry.champion()
 
 
-def test_wandb_registry_moves_the_alias_only_on_promotion(monkeypatch, tmp_path):
-    registry = wandb_registry(monkeypatch, tmp_path)
-    model = tmp_path / "model"
-    model.mkdir()
-    (model / "model.json").write_text("{}")
-    registry.register(model, promote=False)
-    registry.register(model, promote=True)
-    target = "wandb-registry-model/nectarflow-forecast"
-    assert registry.run.links == [(target, []), (target, ["champion"])]
+def test_mlflow_registry_register_does_not_hide_other_errors(tmp_path, run, monkeypatch):
+    registry = MlflowRegistry(tmp_path / "cache")
+
+    def unavailable(name):
+        raise MlflowException("HTTP 503 service unavailable", error_code=TEMPORARILY_UNAVAILABLE)
+
+    monkeypatch.setattr(registry.client, "get_registered_model", unavailable)
+    with pytest.raises(MlflowException):
+        registry.register(_model_dir(tmp_path, "m"), promote=True)
+
+
+def test_mlflow_registry_needs_an_active_run(tmp_path, tracking):
+    with pytest.raises(RuntimeError, match="active MLflow run"):
+        MlflowRegistry(tmp_path / "cache").register(_model_dir(tmp_path, "m"), promote=True)
+
+
+# --- CLI wiring ------------------------------------------------------------------------
+
+
+@pytest.fixture
+def cli_env(tmp_path, monkeypatch, store_root):
+    monkeypatch.setenv("HF_DATASET_REPO", "user/features")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("MLFLOW_DISABLE_TELEMETRY", "true")
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+    monkeypatch.setattr(train, "download", lambda *a, **k: (store_root, "rev-cli"))
+    before = mlflow.get_tracking_uri(), mlflow.get_registry_uri()
+    yield tmp_path / "data"
+    mlflow.end_run()
+    mlflow.set_tracking_uri(before[0])
+    mlflow.set_registry_uri(before[1])
+
+
+def test_cli_refuses_to_track_without_a_server(cli_env):
+    assert train.main(["--mode", "retrain"]) == 1  # never logs silently into a local folder in CI
+
+
+def test_cli_offline_retrain_without_champion_fails_the_run(cli_env, tmp_path):
+    params = tmp_path / "model.json"
+    params.write_text(train.ModelConfig({"num_leaves": 7}, 20, False).to_json())
+    assert train.main(["--mode", "retrain", "--offline", "--params", str(params)]) == 1
+    runs = mlflow.search_runs(experiment_names=["nectarflow"], output_format="list")
+    assert [r.info.status for r in runs] == ["FAILED"]
+    assert (cli_env / "mlruns").is_dir()

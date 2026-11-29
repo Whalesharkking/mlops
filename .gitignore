@@ -23,10 +23,10 @@ __pycache__/
 .ruff_cache/
 *.egg-info/
 
-# Local data, models and run artifacts (live in HF Hub / W&B, not in Git)
+# Local data, models and run artifacts (live in HF Hub / MLflow, not in Git)
 data/
 models/
-wandb/
+mlflow.db
 mlruns/
 *.pkl
 *.joblib

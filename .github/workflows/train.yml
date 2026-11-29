@@ -30,7 +30,11 @@ jobs:
     timeout-minutes: 60
     env:
       HF_DATASET_REPO: ${{ vars.HF_DATASET_REPO }} # public dataset, training only reads it
-      WANDB_API_KEY: ${{ secrets.WANDB_API_KEY }}
+      # MLflow tracking and model registry, hosted by DagsHub
+      MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_TRACKING_URI }}
+      MLFLOW_TRACKING_USERNAME: ${{ vars.MLFLOW_TRACKING_USERNAME }}
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }} # DagsHub access token
+      MLFLOW_DISABLE_TELEMETRY: "true"
       # inputs are passed as variables, never pasted into the script (no injection)
       MODE: ${{ inputs.mode || 'retrain' }}
       REVISION: ${{ inputs.revision || 'main' }}

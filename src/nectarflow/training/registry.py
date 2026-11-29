@@ -1,8 +1,8 @@
 """Model registry: every trained model is registered, only the gate moves the champion alias.
 
-``WandbRegistry`` is the real registry (W&B Registry, collection REGISTRY_COLLECTION).
-``LocalRegistry`` keeps the same contract in a folder, for tests and runs without a W&B
-account. A model is a folder with ``model.txt`` (LightGBM booster) and ``model.json``
+``MlflowRegistry`` is the real registry (MLflow Model Registry on DagsHub, registered model
+REGISTRY_COLLECTION, alias CHAMPION_ALIAS). ``LocalRegistry`` keeps the same contract in a
+plain folder. A model is a folder with ``model.txt`` (LightGBM booster) and ``model.json``
 (metadata: feature columns, targets, training period, data revision, Git commit, scores).
 """
 
@@ -16,6 +16,7 @@ from nectarflow.common.config import CHAMPION_ALIAS, REGISTRY_COLLECTION
 
 MODEL_FILE = "model.txt"
 META_FILE = "model.json"
+MODEL_ARTIFACT = "model"  # artifact folder of the model inside its MLflow run
 
 
 @dataclass(frozen=True)
@@ -57,37 +58,71 @@ class LocalRegistry:
         return version
 
 
-class WandbRegistry:
-    """Models are logged as artifacts of the run and linked into the W&B Registry."""
+class MlflowRegistry:
+    """MLflow Model Registry: the model folder is an artifact of the run, every model becomes a
+    version of the registered model REGISTRY_COLLECTION, the champion is an alias on one version.
 
-    def __init__(self, run, cache_dir: Path, registry: str = "model"):
-        self.run = run
+    Tracking and registry use the same server (``MLFLOW_TRACKING_URI``, DagsHub in production,
+    a local file store in tests and offline runs). Versions are counted 1, 2, ... by MLflow and
+    shown as ``v1``, ``v2``, ... like in ``LocalRegistry``.
+    """
+
+    def __init__(self, cache_dir: Path, name: str = REGISTRY_COLLECTION):
+        from mlflow import MlflowClient
+
+        self.client = MlflowClient()
         self.cache_dir = cache_dir
-        self.target = f"wandb-registry-{registry}/{REGISTRY_COLLECTION}"
+        self.name = name
 
     def champion(self) -> RegisteredModel | None:
-        import wandb
+        import mlflow
+        from mlflow.exceptions import MlflowException
 
         try:
-            artifact = wandb.Api().artifact(f"{self.target}:{CHAMPION_ALIAS}")
-        except wandb.errors.CommError as err:
-            # wandb turns every failure into CommError. Only "not found" means there is no
-            # champion yet, a network or auth error must not look like an empty registry.
-            if "not found" in str(err):
+            model = self.client.get_registered_model(self.name)
+        except MlflowException as err:
+            # Only "does not exist" means there is no champion yet. A network or auth error
+            # must not look like an empty registry.
+            if err.error_code == "RESOURCE_DOES_NOT_EXIST":
                 return None
             raise
-        path = Path(artifact.download(root=str(self.cache_dir / "champion")))
-        return read_model_dir(path, artifact.version)
+        number = model.aliases.get(CHAMPION_ALIAS)
+        if number is None:
+            return None
+        version = self.client.get_model_version(self.name, str(number))
+        path = Path(
+            mlflow.artifacts.download_artifacts(
+                artifact_uri=version.source, dst_path=str(self.cache_dir / "champion")
+            )
+        )
+        return read_model_dir(path, f"v{version.version}")
 
     def register(self, model_dir: Path, promote: bool) -> str:
-        import wandb
+        import mlflow
+        from mlflow.exceptions import MlflowException
 
+        run = mlflow.active_run()
+        if run is None:
+            raise RuntimeError("register() needs an active MLflow run")
+        # One model per run, a second one would overwrite the artifact the first version points at.
+        if self.client.list_artifacts(run.info.run_id, MODEL_ARTIFACT):
+            raise RuntimeError("this MLflow run already holds a registered model")
+        mlflow.log_artifacts(str(model_dir), artifact_path=MODEL_ARTIFACT)
+        try:
+            self.client.get_registered_model(self.name)
+        except MlflowException as err:
+            if err.error_code != "RESOURCE_DOES_NOT_EXIST":
+                raise
+            self.client.create_registered_model(self.name)
         meta = json.loads((model_dir / META_FILE).read_text())
-        artifact = wandb.Artifact("nectarflow-lgbm", type="model", metadata=meta)
-        artifact.add_dir(str(model_dir))
-        self.run.log_artifact(artifact)
-        artifact.wait()
-        # Every model is registered. W&B keeps an alias on one version per collection,
-        # so linking with "champion" moves it away from the old champion.
-        linked = self.run.link_artifact(artifact, self.target, aliases=[CHAMPION_ALIAS] if promote else [])
-        return getattr(linked, "version", None) or artifact.version
+        version = self.client.create_model_version(
+            self.name,
+            source=f"{run.info.artifact_uri}/{MODEL_ARTIFACT}",
+            run_id=run.info.run_id,
+            tags={k: str(meta[k]) for k in ("train_end", "data_revision", "git_commit") if k in meta},
+        )
+        # Every model is registered. An alias points at one version, so setting "champion"
+        # moves it away from the old champion.
+        if promote:
+            self.client.set_registered_model_alias(self.name, CHAMPION_ALIAS, version.version)
+        return f"v{version.version}"

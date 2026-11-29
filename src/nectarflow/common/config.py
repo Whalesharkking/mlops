@@ -91,7 +91,8 @@ GATE_MIN_GAIN_KG = 0.01
 # 50 scales (2019) to 364 (October 2026). Used only as an optional sample weight (MS2 review E4).
 N_SCALES_ESTIMATE = ((date(2019, 1, 1), 50), (date(2026, 10, 17), 364))
 
-WANDB_PROJECT = "nectarflow"
+# MLflow experiment of every training run, and the registered model with its champion alias.
+MLFLOW_EXPERIMENT = "nectarflow"
 REGISTRY_COLLECTION = "nectarflow-forecast"
 CHAMPION_ALIAS = "champion"
 

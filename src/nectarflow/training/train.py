@@ -3,7 +3,7 @@
     python -m nectarflow.training.train --mode eval      # search, final test on 2026, first champion
     python -m nectarflow.training.train --mode retrain   # weekly: frozen parameters, gate decides
     python -m nectarflow.training.train --mode ablation  # test MAE without weather or momentum
-    ... --offline                                        # W&B offline, local registry in DATA_DIR
+    ... --offline                                        # MLflow file store in DATA_DIR/mlruns
 
 Evaluation protocol. Hyperparameters are searched with the expanding-window CV on issue
 dates up to 22.12.2025. The final model is trained on all of them with a fixed number of
@@ -36,12 +36,11 @@ import pandas as pd
 from nectarflow.common.config import (
     EVAL_TARGET,
     FEATURE_COLUMNS,
+    MLFLOW_EXPERIMENT,
     MOMENTUM_FEATURES,
-    REGISTRY_COLLECTION,
     TEST_FIRST_ISSUE,
     TRAIN_LAST_ISSUE,
     TRAIN_TARGET,
-    WANDB_PROJECT,
     WEATHER_FEATURES,
     Settings,
 )
@@ -51,10 +50,9 @@ from nectarflow.training.evaluate import baseline_predictions, gate_scores, mae_
 from nectarflow.training.registry import (
     META_FILE,
     MODEL_FILE,
-    LocalRegistry,
+    MlflowRegistry,
     RegisteredModel,
     Registry,
-    WandbRegistry,
 )
 
 log = logging.getLogger("nectarflow.training")
@@ -232,16 +230,41 @@ def champion_predictions(champion: RegisteredModel, df: pd.DataFrame) -> np.ndar
     return predict(booster, df, champion.meta["feature_columns"])
 
 
-def _log_table(run, name: str, table: pd.DataFrame, index: bool = True) -> None:
-    import wandb
+# --- tracking (MLflow, always inside an active run) ----------------------------------
 
-    if not index:
-        run.log({name: wandb.Table(dataframe=table.round(4))})
-        return
-    df = table.reset_index().round(4).astype({"h": str})  # rows 1..10 and "all"
-    if "meets_criterion" in df:
-        df["meets_criterion"] = df["meets_criterion"].map({True: "yes", False: "no"}).fillna("")
-    run.log({name: wandb.Table(dataframe=df)})
+
+def _flat(d: dict[str, Any], prefix: str = "") -> dict[str, Any]:
+    """Nested parameters as ``params.num_leaves`` and so on, MLflow params are flat."""
+    out: dict[str, Any] = {}
+    for k, v in d.items():
+        if isinstance(v, dict):
+            out.update(_flat(v, f"{prefix}{k}."))
+        else:
+            out[f"{prefix}{k}"] = v
+    return out
+
+
+def _log_params(params: dict[str, Any]) -> None:
+    import mlflow
+
+    mlflow.log_params({k: json.dumps(v) if isinstance(v, list) else v for k, v in _flat(params).items()})
+
+
+def _log_metrics(metrics: dict[str, Any]) -> None:
+    import mlflow
+
+    mlflow.log_metrics({k: float(v) for k, v in metrics.items() if v is not None and np.isfinite(v)})
+
+
+def _log_table(name: str, table: pd.DataFrame, index: bool = True) -> None:
+    import mlflow
+
+    df = table.round(4)
+    if index:
+        df = df.reset_index().astype({"h": str})  # rows 1..10 and "all"
+        if "meets_criterion" in df:
+            df["meets_criterion"] = df["meets_criterion"].map({True: "yes", False: "no"}).fillna("")
+    mlflow.log_table(df, artifact_file=f"{name}.json")
 
 
 # --- protocols -----------------------------------------------------------------------
@@ -252,7 +275,6 @@ def run_eval(
     root: Path | None,
     revision: str,
     registry: Registry,
-    run,
     *,
     trials: int,
     timeout_s: int,
@@ -263,7 +285,7 @@ def run_eval(
     test = split_by_issue(frame, first=TEST_FIRST_ISSUE)
 
     params, rounds, cv_mae, trials_table = search(dev, root, trials, timeout_s)
-    _log_table(run, "search_trials", trials_table, index=False)
+    _log_table("search_trials", trials_table, index=False)
     # E4: the same parameters with the scale-count weight. They were searched without it,
     # so the comparison slightly favours "no weight".
     weighted_mae, weighted_rounds, _ = cv_score(dev, params, root, use_weight=True)
@@ -278,10 +300,8 @@ def run_eval(
             cv_mae=round(min(cv_mae, weighted_mae), 4), data_revision=revision, trials=len(trials_table)
         )
     )
-    run.config.update({"mode": "eval", "data_revision": revision, **asdict(config)})
-    run.summary.update(
-        {"cv_mae": cv_mae, "cv_mae_weighted": weighted_mae, "search_trials": len(trials_table)}
-    )
+    _log_params({"mode": "eval", "data_revision": revision, **asdict(config)})
+    _log_metrics({"cv_mae": cv_mae, "cv_mae_weighted": weighted_mae, "search_trials": len(trials_table)})
 
     booster = fit(dev, params, rounds, root, use_weight)
     preds = {**baseline_predictions(test), "model": predict(booster, test)}
@@ -289,7 +309,7 @@ def run_eval(
     table["meets_criterion"] = success_criterion(table, "model").reindex(table.index)
     print(f"Test 2026 (issue dates from {TEST_FIRST_ISSUE}), MAE in kg/day:")
     print(table.round(3).to_string())
-    _log_table(run, "test_2026_mae", table)
+    _log_table("test_2026_mae", table)
 
     scores, n_rows = gate_scores(test, {**preds, "challenger": preds["model"]})
     champion = registry.champion()
@@ -313,7 +333,7 @@ def run_eval(
         gate_rows=n_rows,
     )
     version = registry.register(model_dir, promote=decision.promote)
-    _finish(run, decision, version, scores, n_rows)
+    _finish(decision, version, scores, n_rows)
     return decision
 
 
@@ -322,7 +342,6 @@ def run_retrain(
     root: Path | None,
     revision: str,
     registry: Registry,
-    run,
     *,
     config: ModelConfig,
     workdir: Path,
@@ -330,7 +349,7 @@ def run_retrain(
     first_holdout = cv.holdout_start(frame)
     train = frame[cv.train_mask(frame, first_holdout)]
     holdout = frame[frame["issue_date"] >= first_holdout]
-    run.config.update({"mode": "retrain", "data_revision": revision, "holdout_start": str(first_holdout)})
+    _log_params({"mode": "retrain", "data_revision": revision, "holdout_start": str(first_holdout)})
 
     # The first champion comes only from the evaluation protocol. A missing champion in the
     # weekly run is an error to look at, not a reason to promote on the baselines alone.
@@ -348,7 +367,7 @@ def run_retrain(
     table = mae_table(holdout, preds)
     print(f"Holdout (issue dates from {first_holdout}), MAE in kg/day:")
     print(table.round(3).to_string())
-    _log_table(run, "holdout_mae", table)
+    _log_table("holdout_mae", table)
 
     scores, n_rows = gate_scores(holdout, preds)
     decision = gate.decide(
@@ -369,7 +388,7 @@ def run_retrain(
         champion_version=champion.version,
     )
     version = registry.register(model_dir, promote=decision.promote)
-    _finish(run, decision, version, scores, n_rows)
+    _finish(decision, version, scores, n_rows)
     return decision
 
 
@@ -397,17 +416,16 @@ def run_ablation(frame: pd.DataFrame, root: Path | None, config: ModelConfig) ->
     return pd.DataFrame(rows).T
 
 
-def _finish(run, decision: gate.GateDecision, version: str, scores: dict, n_rows: int) -> None:
+def _finish(decision: gate.GateDecision, version: str, scores: dict, n_rows: int) -> None:
+    import mlflow
+
     verdict = "promoted to champion" if decision.promote else "not promoted"
     log.info("registered %s, %s: %s", version, verdict, decision.reason)
-    run.summary.update(
-        {
-            "model_version": version,
-            "promoted": decision.promote,
-            "gate_reason": decision.reason,
-            "gate_rows": n_rows,
-            **{f"gate_mae_{k}": v for k, v in scores.items()},
-        }
+    mlflow.set_tags(
+        {"model_version": version, "promoted": str(decision.promote), "gate_reason": decision.reason}
+    )
+    _log_metrics(
+        {"promoted": decision.promote, "gate_rows": n_rows, **{f"gate_mae_{k}": v for k, v in scores.items()}}
     )
 
 
@@ -421,7 +439,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--params", type=Path, default=DEFAULT_PARAMS_PATH, help="frozen model config")
     p.add_argument("--trials", type=int, default=50, help="eval: number of search trials")
     p.add_argument("--timeout", type=int, default=1200, help="eval: search time budget in seconds")
-    p.add_argument("--offline", action="store_true", help="W&B offline and a local registry")
+    p.add_argument("--offline", action="store_true", help="MLflow file store in DATA_DIR/mlruns, no server")
     return p.parse_args(argv)
 
 
@@ -434,11 +452,12 @@ def main(argv: list[str] | None = None) -> int:
         log.error("HF_DATASET_REPO is not set")
         return 1
     tracked = args.mode != "ablation"
-    if tracked and not args.offline and not os.environ.get("WANDB_API_KEY"):
-        log.error("WANDB_API_KEY is not set (use --offline for a local run)")
+    if tracked and not args.offline and not os.environ.get("MLFLOW_TRACKING_URI"):
+        # without this check MLflow would quietly log into a local folder of the CI runner
+        log.error("MLFLOW_TRACKING_URI is not set (use --offline for a local run)")
         return 1
 
-    import wandb
+    import mlflow
 
     root, revision = download(
         settings.hf_repo, args.revision, settings.data_dir / "hf-cache", settings.hf_token
@@ -450,21 +469,23 @@ def main(argv: list[str] | None = None) -> int:
         print(run_ablation(frame, root, ModelConfig.load(args.params)).round(3).to_string())
         return 0
 
+    if args.offline:
+        # The file store is in maintenance mode in MLflow 3, it is enough for a local run.
+        os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
+        local = (settings.data_dir / "mlruns").resolve().as_uri()
+        mlflow.set_tracking_uri(local)
+        mlflow.set_registry_uri(local)  # never split from tracking by a stray MLFLOW_REGISTRY_URI
+    mlflow.set_experiment(MLFLOW_EXPERIMENT)
     with (
-        wandb.init(
-            project=WANDB_PROJECT,
-            job_type=f"train-{args.mode}",
-            mode="offline" if args.offline else "online",
-            dir=str(settings.data_dir),
-            config={"dataset": settings.hf_repo, "git_commit": git_commit(), "features": FEATURE_COLUMNS},
-        ) as run,
+        mlflow.start_run(
+            run_name=f"train-{args.mode}",
+            tags={"mode": args.mode, "dataset": settings.hf_repo, "git_commit": git_commit()},
+        ),
         tempfile.TemporaryDirectory() as tmp,
     ):
         workdir = Path(tmp)
-        if args.offline:
-            registry: Registry = LocalRegistry(settings.data_dir / "registry" / REGISTRY_COLLECTION)
-        else:
-            registry = WandbRegistry(run, workdir)
+        _log_params({"features": FEATURE_COLUMNS})
+        registry: Registry = MlflowRegistry(workdir)
         try:
             if args.mode == "eval":
                 run_eval(
@@ -472,7 +493,6 @@ def main(argv: list[str] | None = None) -> int:
                     root,
                     revision,
                     registry,
-                    run,
                     trials=args.trials,
                     timeout_s=args.timeout,
                     params_path=args.params,
@@ -480,10 +500,10 @@ def main(argv: list[str] | None = None) -> int:
                 )
             else:
                 config = ModelConfig.load(args.params)
-                run_retrain(frame, root, revision, registry, run, config=config, workdir=workdir)
+                run_retrain(frame, root, revision, registry, config=config, workdir=workdir)
         except gate.GateError as err:
             log.error("gate refused: %s", err)
-            run.finish(exit_code=1)
+            mlflow.end_run(status="FAILED")
             return 1
     return 0
 
