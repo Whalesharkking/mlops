@@ -408,6 +408,9 @@ def cli_env(tmp_path, monkeypatch, store_root):
     monkeypatch.setenv("HF_DATASET_REPO", "user/features")
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("MLFLOW_DISABLE_TELEMETRY", "true")
+    monkeypatch.setenv(
+        "MLFLOW_ALLOW_FILE_STORE", "true"
+    )  # main() sets it for --offline, restored after the test
     monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
     monkeypatch.setattr(train, "download", lambda *a, **k: (store_root, "rev-cli"))
     before = mlflow.get_tracking_uri(), mlflow.get_registry_uri()
