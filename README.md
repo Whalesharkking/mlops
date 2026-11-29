@@ -11,7 +11,7 @@
 | **MS2 summary & review response** | [docs/ms2_summary.pdf](docs/ms2_summary.pdf) |
 | **MS3 summary & review response** | [docs/ms3_summary.pdf](docs/ms3_summary.pdf) |
 | **Feature store** | [Whalesharkking/nectarflow-features](https://huggingface.co/datasets/Whalesharkking/nectarflow-features) (Hugging Face dataset) |
-| **Experiments & model registry** | MLflow on DagsHub, [experiments](https://dagshub.com/Whalesharkking/mlops/experiments) `nectarflow` and [models](https://dagshub.com/Whalesharkking/mlops/models) `nectarflow-forecast` with alias `champion` (DagsHub asks for a free login, but the [registry API](https://dagshub.com/Whalesharkking/mlops.mlflow/api/2.0/mlflow/registered-models/get?name=nectarflow-forecast) is open) |
+| **Experiments & model registry** | MLflow on DagsHub, [experiments](https://dagshub.com/Whalesharkking/mlops/experiments) `nectarflow` and [models](https://dagshub.com/Whalesharkking/mlops/models) `nectarflow-forecast` with alias `champion`, also readable through the [registry API](https://dagshub.com/Whalesharkking/mlops.mlflow/api/2.0/mlflow/registered-models/get?name=nectarflow-forecast) |
 
 ## What it predicts
 
@@ -92,7 +92,7 @@ One row per forecast day *t0* and horizon *h*. Each row stores **two dates**, th
 - The label is the net weight change of one day, measured as the weight at midnight after the day minus the weight at midnight before it.
 - Days without a midnight value stay empty and are not interpolated.
 - Cross-checked against HiveWatch's own daily deltas (`public/region/11/midnightvalues`), the labels agree within 0.004 kg in September 2026 and within 0.018 kg (mean 0.007 kg) on 17.10.2026. HiveWatch computes those deltas slightly differently. The difference is small next to a daily change of 0.1 to 0.5 kg.
-- A label counts as final only after 2 days, because scales can upload late. The as-of archive confirms this. From 17.10. to 25.11.2026 the label of the previous day was still missing at poll time on 35 of 40 days, and on every day since 22.10. The label of two days before was always there, and 0 of 68 labels changed after they first appeared. The daily run checks the label of two days before and fails if it is missing. [`quality.py`](src/nectarflow/features/quality.py) reports the weekly share of missing labels in every weekly training run.
+- A label counts as final only after 2 days, because scales can upload late. The as-of archive confirms this. From 17.10. to 29.11.2026 the label of the previous day was still missing at poll time on 39 of 44 days, and on every day since 22.10. The label of two days before was always there, and 0 of 72 labels changed after they first appeared. The daily run checks the label of two days before and fails if it is missing. [`quality.py`](src/nectarflow/features/quality.py) reports the weekly share of missing labels in every weekly training run.
 
 **Features** (one row per issue date *t0* and horizon *h*, defined once in [`compute.py`](src/nectarflow/features/compute.py) and [`config.py`](src/nectarflow/common/config.py) for training and inference)
 

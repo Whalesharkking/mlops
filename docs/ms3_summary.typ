@@ -26,7 +26,7 @@
 - *What works now.* A training pipeline reads the feature store at one pinned dataset revision, trains one LightGBM model for all ten horizons, compares it per horizon with both baselines, logs the run to MLflow and registers the model in the MLflow Model Registry on DagsHub. A weekly GitHub Actions job retrains it from scratch, and a gate decides whether it becomes the new champion.
 - *Result.* Tested once on 2026 (3195 rows, revision `b3cb43f`, MLflow run of 29.11.2026), the model has an MAE of 0.19 to 0.23 kg/day. Climatology, the better baseline, has 0.26. The model meets the success criterion of the proposal at every horizon. In March to September it reaches 0.230 against 0.297 for climatology.
 - *Key decisions:*
-  - MLflow on DagsHub instead of W&B from the proposal (`a82b6e5`). I could not sign in to W&B, and the support has not solved it yet. MLflow is the other tool the project allows, DagsHub hosts it for free for public repositories, and the registry has the alias `champion` that the gate moves.
+  - MLflow on DagsHub instead of W&B from the proposal (`a82b6e5`), because I could not sign in to W&B. MLflow is the other tool the project allows, and DagsHub hosts it for free.
   - Two protocols. The evaluation protocol searches the parameters on the CV of 2024 to 2025 and tests once on 2026. The weekly retrain uses these parameters frozen in `configs/model.json`, so a weekly run is fast, deterministic and explainable.
   - Train on `label_clean`, but evaluate and gate on the raw `label`, so a flagged day still counts as an error.
   - L1 objective (the metric is MAE), fixed seed and deterministic mode. Two runs on the same revision give the same model and the same parameters.
@@ -36,7 +36,7 @@
   - The weekly gate needs 200 season rows in its holdout, which it gets only from about late March. Polling ends on 10.01.2027, so the only champion in this project is the first model from the evaluation protocol, trained up to 2025.
   - The 2026 test is not untouched in the strict sense, because I had looked at the baselines on it before.
   - Almost all of the gain comes from the weather forecast. Without the weather features the model falls back to the level of climatology (0.249), and the momentum features add nothing measurable (`--mode ablation`).
-- *Look at first.* `src/nectarflow/training/train.py` and `gate.py`, `.github/workflows/train.yml`, `tests/test_training.py`, the MLflow experiment `nectarflow` and the registered model `nectarflow-forecast` on DagsHub (free login, links in the README).
+- *Look at first.* `src/nectarflow/training/train.py` and `gate.py`, `.github/workflows/train.yml`, `tests/test_training.py`, the MLflow experiment `nectarflow` and the registered model `nectarflow-forecast` on DagsHub (links in the README).
 
 = Response to MS2 reviews
 
@@ -51,7 +51,7 @@ All labels are from the MS2 editorial summary, which covers every point of both 
 ]
 
 #entry("B3", "The success criterion cannot be reproduced from the repo", "Changed", "5435ebf, training/evaluate.py")[
-  `python -m nectarflow.training.evaluate --until <date> --revision <sha>` prints the MAE of both baselines and the row count per horizon. `train.py` uses the same function for the model, so model and baselines come from one script. All predictors are scored on the same rows. The old numbers in the text (0.29 and 0.31) came from a manual count on fewer rows and are replaced by this table. On 2026 up to 27.11. the baselines are 0.26 (climatology) and 0.27 (persistence, $h = 1$). They differ from the proposal (0.24 and 0.32) because persistence now uses only final days (MS1 A1), the climatology uses the median instead of the mean (MS1 A2), and the test now covers 2026 up to November.
+  `python -m nectarflow.training.evaluate --until <date> --revision <sha>` prints the MAE of both baselines and the row count per horizon. `train.py` uses the same function for the model, so model and baselines come from one script. All predictors are scored on the same rows. The old numbers in the text (0.29 and 0.31) came from a manual count on fewer rows and are replaced by this table. On 2026 up to 27.11. the baselines are 0.26 (climatology) and 0.27 (persistence, $h = 1$). They differ from the proposal (climatology 0.32, persistence 0.24) because persistence now uses only final days (MS1 A1), the climatology uses the median instead of the mean (MS1 A2), and the test now covers 2026 up to November.
 ]
 
 #entry("E2", "Champion gate and time-ordered CV first", "Changed", "5435ebf, training/cv.py, gate.py")[
@@ -59,7 +59,7 @@ All labels are from the MS2 editorial summary, which covers every point of both 
 ]
 
 #entry("A1", "The two-day label margin is thin, make the pipeline watch it (also E3)", "Changed", "57466b1, pipeline.py, features/quality.py")[
-  My MS2 figure "2 of 7 days" was too optimistic. Reviewer A is right. From 17.10. to 25.11.2026, yesterday's label was missing at poll time on 35 of 40 days, and on every day since 22.10. The label of $t_0 - 2$ was always there, and 0 of 68 labels changed after first appearing (largest change 0.0000 kg). The daily run now checks the label of $t_0 - 2$. If it is missing, the run still writes the features with empty momentum and uploads them, then it fails so the gap is seen. `quality.py` prints the weekly share of missing labels and runs in every weekly training job.
+  My MS2 figure "2 of 7 days" was too optimistic. Reviewer A is right. From 17.10. to 29.11.2026, yesterday's label was missing at poll time on 39 of 44 days, and on every day since 22.10. The label of $t_0 - 2$ was always there, and 0 of 72 labels changed after first appearing (largest change 0.0000 kg). The daily run now checks the label of $t_0 - 2$. If it is missing, the run still writes the features with empty momentum and uploads them, then it fails so the gap is seen. `quality.py` prints the weekly share of missing labels and runs in every weekly training job.
 ]
 
 #entry("A2", "Day h = 1 is built from fewer hours", "Changed", "5435ebf, common/config.py")[
