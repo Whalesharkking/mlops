@@ -11,7 +11,7 @@
 | **MS2 summary & review response** | [docs/ms2_summary.pdf](docs/ms2_summary.pdf) |
 | **MS3 summary & review response** | [docs/ms3_summary.pdf](docs/ms3_summary.pdf) |
 | **Feature store** | [Whalesharkking/nectarflow-features](https://huggingface.co/datasets/Whalesharkking/nectarflow-features) (Hugging Face dataset) |
-| **Experiments & model registry** | MLflow on [DagsHub](https://dagshub.com/Whalesharkking/mlops), experiment `nectarflow`, registered model `nectarflow-forecast` with alias `champion` |
+| **Experiments & model registry** | MLflow on DagsHub, [experiments](https://dagshub.com/Whalesharkking/mlops/experiments) `nectarflow` and [models](https://dagshub.com/Whalesharkking/mlops/models) `nectarflow-forecast` with alias `champion` (DagsHub asks for a free login, but the [registry API](https://dagshub.com/Whalesharkking/mlops.mlflow/api/2.0/mlflow/registered-models/get?name=nectarflow-forecast) is open) |
 
 ## What it predicts
 
@@ -24,7 +24,7 @@ The model must beat two baselines on per-horizon MAE:
 - **Persistence.** Every coming day repeats the last final day (t0−2).
 - **Climatology.** The median change for that date over 2019-2023 (±7 days).
 
-The target is at least 10 % better than the better baseline for *h* = 1…5, and at least equal for *h* = 6…10. On 2026, climatology is the better baseline at every horizon (MAE 0.25 kg/day, 0.30 in March to September). The model reaches 0.19 to 0.23 and meets the target at every horizon (see [Training pipeline](#training-pipeline)).
+The target is at least 10 % better than the better baseline for *h* = 1…5, and at least equal for *h* = 6…10. On 2026, climatology is the better baseline at every horizon (MAE 0.26 kg/day, 0.30 in March to September). The model reaches 0.19 to 0.23 and meets the target at every horizon (see [Training pipeline](#training-pipeline)).
 
 ## Architecture
 
@@ -163,18 +163,18 @@ The training pipeline reads the feature store at one pinned dataset revision, tr
 
 - The model is trained on `label_clean` and evaluated on the raw `label`, so a flagged day still counts as an error.
 - LightGBM uses the L1 objective (the metric is MAE), a fixed seed and deterministic mode. Two runs on the same revision give the same model.
-- Almost all of the gain over climatology comes from the weather forecast. `--mode ablation` retrains with the frozen config without each feature group. Without the weather the model reaches 0.247 (season 0.285), the level of climatology. Without the momentum it stays at 0.207.
+- Almost all of the gain over climatology comes from the weather forecast. `--mode ablation` retrains with the frozen config without each feature group. Without the weather the model reaches 0.249 (season 0.285), the level of climatology. Without the momentum it stays at 0.209.
 - The season window is March to September, not April to July as in the proposal. The gate needs the same window for its rule, and April to July would leave out March, August and September.
 - `n_scales` is not a feature, because it would be a linear guess in training and a real count in serving. As a sample weight it made the CV worse (MAE 0.188 instead of 0.184), so it is not used (review point E4).
 
-**Result** (dataset revision `cae98fa`, test on issue dates 01.01. to 23.11.2026, MAE in kg/day)
+**Result** (MLflow run `train-eval` of 29.11.2026, dataset revision `b3cb43f`, test on issue dates 01.01. to 27.11.2026, MAE in kg/day)
 
 | *h* | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| rows | 320 | 319 | 318 | 317 | 316 | 315 | 314 | 313 | 312 | 311 |
-| persistence | 0.265 | 0.294 | 0.300 | 0.298 | 0.324 | 0.325 | 0.343 | 0.372 | 0.381 | 0.375 |
-| climatology | 0.250 | 0.255 | 0.255 | 0.255 | 0.256 | 0.257 | 0.255 | 0.257 | 0.255 | 0.248 |
-| LightGBM | 0.192 | 0.197 | 0.201 | 0.197 | 0.199 | 0.203 | 0.213 | 0.220 | 0.223 | 0.227 |
+| rows | 324 | 323 | 322 | 321 | 320 | 319 | 318 | 317 | 316 | 315 |
+| persistence | 0.271 | 0.296 | 0.300 | 0.302 | 0.325 | 0.326 | 0.345 | 0.372 | 0.381 | 0.375 |
+| climatology | 0.251 | 0.256 | 0.257 | 0.257 | 0.258 | 0.259 | 0.257 | 0.259 | 0.256 | 0.250 |
+| LightGBM | 0.193 | 0.198 | 0.203 | 0.199 | 0.200 | 0.205 | 0.214 | 0.221 | 0.225 | 0.229 |
 
 The model meets the success criterion at every horizon. In March to September 2026 (2080 rows) it reaches 0.230 against 0.297 for climatology and 0.369 for persistence.
 
@@ -196,13 +196,13 @@ uv run python -m nectarflow.features.pipeline --start 2024-03-14 --end 2026-10-3
 uv run python -m nectarflow.features.pipeline --local --start 2024-03-14 --end 2024-03-20
 
 # baselines per horizon up to a fixed date, at a pinned revision (review point B3)
-uv run python -m nectarflow.training.evaluate --until 2026-11-23 --revision cae98fabe29d48c27b70249432dca552062ae6af
+uv run python -m nectarflow.training.evaluate --until 2026-11-27 --revision b3cb43fd9543d00304f448eb947d4af3509dac08
 
 # training: evaluation protocol (search, test on 2026) and the weekly retrain
-uv run python -m nectarflow.training.train --mode eval --revision cae98fabe29d48c27b70249432dca552062ae6af
+uv run python -m nectarflow.training.train --mode eval --revision b3cb43fd9543d00304f448eb947d4af3509dac08
 uv run python -m nectarflow.training.train --mode retrain
 # feature ablation on 2026 with the frozen config (no MLflow needed)
-uv run python -m nectarflow.training.train --mode ablation --revision cae98fabe29d48c27b70249432dca552062ae6af
+uv run python -m nectarflow.training.train --mode ablation --revision b3cb43fd9543d00304f448eb947d4af3509dac08
 # without a DagsHub account, MLflow file store with registry in DATA_DIR/mlruns
 # (eval first, a retrain needs a champion)
 uv run python -m nectarflow.training.train --mode eval --offline
@@ -293,7 +293,7 @@ src/nectarflow/
     cv.py               expanding-window folds and gate holdout over issue dates
     evaluate.py         MAE per horizon for baselines and model, success criterion
     gate.py             champion/challenger gate
-    registry.py         MLflow model registry (plus a plain folder registry)
+    registry.py         MLflow model registry (plus a folder registry as test double)
     train.py            entry point for evaluation and weekly retrain
 configs/model.json      frozen model parameters from the evaluation protocol
 tests/                  unit tests (run in CI)

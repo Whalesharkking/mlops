@@ -24,9 +24,9 @@
 = What I achieved in this milestone
 
 - *What works now.* A training pipeline reads the feature store at one pinned dataset revision, trains one LightGBM model for all ten horizons, compares it per horizon with both baselines, logs the run to MLflow and registers the model in the MLflow Model Registry on DagsHub. A weekly GitHub Actions job retrains it from scratch, and a gate decides whether it becomes the new champion.
-- *Result.* Tested once on 2026 (3155 rows, revision `cae98fa`), the model has an MAE of 0.19 to 0.23 kg/day. Climatology, the better baseline, has 0.25. The model meets the success criterion of the proposal at every horizon. In March to September it reaches 0.230 against 0.297 for climatology.
+- *Result.* Tested once on 2026 (3195 rows, revision `b3cb43f`, MLflow run of 29.11.2026), the model has an MAE of 0.19 to 0.23 kg/day. Climatology, the better baseline, has 0.26. The model meets the success criterion of the proposal at every horizon. In March to September it reaches 0.230 against 0.297 for climatology.
 - *Key decisions:*
-  - MLflow on DagsHub instead of W&B from the proposal. I could not sign in to W&B, and the support has not solved it yet. MLflow is the other tool the project allows, DagsHub hosts it for free for public repositories, and the registry has the alias `champion` that the gate moves.
+  - MLflow on DagsHub instead of W&B from the proposal (`a82b6e5`). I could not sign in to W&B, and the support has not solved it yet. MLflow is the other tool the project allows, DagsHub hosts it for free for public repositories, and the registry has the alias `champion` that the gate moves.
   - Two protocols. The evaluation protocol searches the parameters on the CV of 2024 to 2025 and tests once on 2026. The weekly retrain uses these parameters frozen in `configs/model.json`, so a weekly run is fast, deterministic and explainable.
   - Train on `label_clean`, but evaluate and gate on the raw `label`, so a flagged day still counts as an error.
   - L1 objective (the metric is MAE), fixed seed and deterministic mode. Two runs on the same revision give the same model and the same parameters.
@@ -35,8 +35,8 @@
   - The weekly challenger is trained without the last eight weeks, because they are its holdout. The champion is always a model that has not seen the newest data.
   - The weekly gate needs 200 season rows in its holdout, which it gets only from about late March. Polling ends on 10.01.2027, so the only champion in this project is the first model from the evaluation protocol, trained up to 2025.
   - The 2026 test is not untouched in the strict sense, because I had looked at the baselines on it before.
-  - Almost all of the gain comes from the weather forecast. Without the weather features the model falls back to the level of climatology (0.247), and the momentum features add nothing measurable (`--mode ablation`).
-- *Look at first.* `src/nectarflow/training/train.py` and `gate.py`, `.github/workflows/train.yml`, `tests/test_training.py`, the MLflow experiment `nectarflow` and the registered model `nectarflow-forecast` on DagsHub.
+  - Almost all of the gain comes from the weather forecast. Without the weather features the model falls back to the level of climatology (0.249), and the momentum features add nothing measurable (`--mode ablation`).
+- *Look at first.* `src/nectarflow/training/train.py` and `gate.py`, `.github/workflows/train.yml`, `tests/test_training.py`, the MLflow experiment `nectarflow` and the registered model `nectarflow-forecast` on DagsHub (free login, links in the README).
 
 = Response to MS2 reviews
 
@@ -51,7 +51,7 @@ All labels are from the MS2 editorial summary, which covers every point of both 
 ]
 
 #entry("B3", "The success criterion cannot be reproduced from the repo", "Changed", "5435ebf, training/evaluate.py")[
-  `python -m nectarflow.training.evaluate --until <date> --revision <sha>` prints the MAE of both baselines and the row count per horizon. `train.py` uses the same function for the model, so model and baselines come from one script. All predictors are scored on the same rows. The old numbers in the text (0.29 and 0.31) came from a manual count on fewer rows and are replaced by this table. On 2026 up to 23.11. the baselines are 0.25 (climatology) and 0.27 (persistence, $h = 1$). They differ from the proposal (0.24 and 0.32) because persistence now uses only final days (MS1 A1), the climatology uses the median instead of the mean (MS1 A2), and the test now covers 2026 up to November.
+  `python -m nectarflow.training.evaluate --until <date> --revision <sha>` prints the MAE of both baselines and the row count per horizon. `train.py` uses the same function for the model, so model and baselines come from one script. All predictors are scored on the same rows. The old numbers in the text (0.29 and 0.31) came from a manual count on fewer rows and are replaced by this table. On 2026 up to 27.11. the baselines are 0.26 (climatology) and 0.27 (persistence, $h = 1$). They differ from the proposal (0.24 and 0.32) because persistence now uses only final days (MS1 A1), the climatology uses the median instead of the mean (MS1 A2), and the test now covers 2026 up to November.
 ]
 
 #entry("E2", "Champion gate and time-ordered CV first", "Changed", "5435ebf, training/cv.py, gate.py")[
@@ -81,11 +81,11 @@ All labels are from the MS2 editorial summary, which covers every point of both 
 *Open points from MS1*, answered "Not yet" in MS2 and done now.
 
 #entry("MS1 A3", "Champion gate in winter", "Changed", "5435ebf, training/gate.py")[
-  The gate compares challenger, champion and both baselines on the last eight weeks, only on rows with a target in March to September. It promotes only if the challenger beats the champion by 0.01 kg/day and both baselines, if the holdout ends in March to September and if it has at least 200 season rows. So nothing is promoted from October to February, as promised. The gate also refuses if the champion was trained on a holdout day. The first champion comes from the evaluation protocol if it beats both baselines on the 2026 season. A retrain on the data of 25.11. was not promoted (off season). The CV cannot check the margin of 0.01 kg/day directly, as promised in MS2, because the fold MAEs range from 0.08 to 0.30 with the season. The margin is about 4 % of the season MAE of the model (0.230), and I keep it.
+  The gate compares challenger, champion and both baselines on the last eight weeks, only on rows with a target in March to September. It promotes only if the challenger beats the champion by 0.01 kg/day and both baselines, if the holdout ends in March to September and if it has at least 200 season rows. So nothing is promoted from October to February, as promised. The gate also refuses if the champion was trained on a holdout day. The first champion comes from the evaluation protocol if it beats both baselines on the 2026 season. The first weekly retrain in GitHub Actions (29.11.2026) registered version 2 and did not promote it (off season), so version 1 stays champion. The CV cannot check the margin of 0.01 kg/day directly, as promised in MS2, because the fold MAEs range from 0.08 to 0.30 with the season. The margin is about 4 % of the season MAE of the model (0.230), and I keep it.
 ]
 
 #entry("MS1 B1", "Little training data for the later horizons", "Changed", "5435ebf, 73b7218, README.md (Result)")[
-  The MAE is reported per horizon with its row count (311 to 320 test rows, about 614 training rows per horizon). Even $h = 6…10$ beat climatology clearly (0.203 to 0.227 against 0.25), so I do not add the GFS archive.
+  The MAE is reported per horizon with its row count (315 to 324 test rows, about 614 training rows per horizon). Even $h = 6…10$ beat climatology clearly (0.205 to 0.229 against 0.25 to 0.26), so I do not add the GFS archive.
 ]
 
 #entry("MS1 B2", "Time-ordered cross-validation for tuning", "Changed", "5435ebf, training/cv.py")[
