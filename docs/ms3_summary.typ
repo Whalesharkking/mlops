@@ -40,18 +40,18 @@
 
 = Response to MS2 reviews
 
-All labels are from the MS2 editorial summary, which covers every point of both reviews. The Must point comes first.
+All labels are from the MS2 editorial summary, which covers every point of both reviews.
 
 #entry("E1", "Training-side reader with a pinned revision", "Changed", "5435ebf, 57466b1, training/data.py, features/store.py")[
   `download()` resolves a branch to its commit and fetches only the feature files, labels and scale counts of one Hub revision and returns its commit id, which every run logs. `load_frame()` joins `labels.parquet` on `target_date` and keeps only `is_final` rows. Tests check the join and the revision.
 ]
 
 #entry("B1", "A HiveWatch error stops the whole daily run (also B2)", "Changed", "57466b1, features/hivewatch.py, pipeline.py")[
-  Both HiveWatch calls now retry with backoff on connection errors, 429 and 5xx, like `weather.fetch_run`. A failed scale count logs a warning and leaves the day's value empty. `ingest_hive()` now runs inside the `try/finally`, so what was computed is always uploaded. The 14:23 UTC fallback no longer exists, it was removed after MS2 because a late start could fall after midnight.
+  Both HiveWatch calls now retry with backoff on connection errors, 429 and 5xx, like `weather.fetch_run`. A failed scale count logs a warning and leaves the day's value empty. `ingest_hive()` now runs inside the `try/finally`, so what was computed is always uploaded. The retry replaces the 14:23 UTC fallback, which was removed after MS2.
 ]
 
 #entry("B3", "The success criterion cannot be reproduced from the repo", "Changed", "5435ebf, training/evaluate.py")[
-  `python -m nectarflow.training.evaluate --until <date> --revision <sha>` prints the MAE of both baselines and the row count per horizon. `train.py` uses the same function for the model, so model and baselines come from one script. All predictors are scored on the same rows. The old numbers in the text (0.29 and 0.31) came from a manual count on fewer rows and are replaced by this table. On 2026 up to 27.11. the baselines are 0.26 (climatology) and 0.27 (persistence, $h = 1$). They differ from the proposal (climatology 0.32, persistence 0.24) because persistence now uses only final days (MS1 A1), the climatology uses the median instead of the mean (MS1 A2), and the test now covers 2026 up to November.
+  `python -m nectarflow.training.evaluate --until <date> --revision <sha>` prints the MAE of both baselines and the row count per horizon. `train.py` uses the same function for the model, so model and baselines come from one script. All predictors are scored on the same rows. On 2026 up to 27.11. the baselines are 0.26 (climatology) and 0.27 (persistence, $h = 1$). They replace the manual count of MS2 (0.29 and 0.31) and differ from the proposal (climatology 0.32, persistence 0.24), because persistence now uses only final days (MS1 A1), the climatology uses the median (MS1 A2) and the test covers 2026 up to November.
 ]
 
 #entry("E2", "Champion gate and time-ordered CV first", "Changed", "5435ebf, training/cv.py, gate.py")[
@@ -66,12 +66,12 @@ All labels are from the MS2 editorial summary, which covers every point of both 
   `n_hours` is now in `FEATURE_COLUMNS`. It was already stored, so no feature file had to be rebuilt.
 ]
 
-#entry("E4", "Decide what n_scales is", "Rejected", "5435ebf, training/data.py")[
-  Not a feature, because it would be a linear guess in training and a real count in serving. I tested it as a sample weight, as promised in MS2. The CV got worse (MAE 0.188 with the weight, 0.184 without), so it is not used. The weighted run reuses the parameters searched without the weight, which slightly favours "no weight". The test runs again in every evaluation run. The daily count stays in the store as a monitoring signal for MS4.
+#entry("E4", "Decide what n_scales is", "Changed", "5435ebf, training/data.py")[
+  Decided and documented. Not a feature, because it would be a linear guess in training and a real count in serving. I tested it as a sample weight, as promised in MS2. The CV got worse (MAE 0.188 with the weight, 0.184 without), so it is not used. The weighted run reuses the parameters searched without the weight, which slightly favours "no weight". The daily count stays in the store as a monitoring signal for MS4.
 ]
 
 #entry("A3", "The exact uv pin blocks newer uv versions", "Changed", "8c3e7de, 73b7218, pyproject.toml, README.md")[
-  The pin is now the range `>=0.13.7,<0.14`. I moved to 0.13, because uv 0.13 is the current version and the lock file is written with it. Docker uses 0.13.7. The README describes in four steps how to set up the cron-job.org trigger again.
+  The pin is now the range `>=0.13.7,<0.14`. The range asked for (`<0.13`) would exclude uv 0.13, which writes the lock file. Docker uses 0.13.7. The README describes in four steps how to set up the cron-job.org trigger again.
 ]
 
 #entry("E5", "Comment the cache invariant", "Changed", "57466b1, features/store.py")[
