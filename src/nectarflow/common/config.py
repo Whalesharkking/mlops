@@ -93,6 +93,23 @@ N_SCALES_ESTIMATE = ((date(2019, 1, 1), 50), (date(2026, 10, 17), 364))
 
 # MLflow experiment of every training run, and the registered model with its champion alias.
 MLFLOW_EXPERIMENT = "nectarflow"
+MLFLOW_INFERENCE_EXPERIMENT = "nectarflow-inference"  # one run per daily inference
+
+# --- Inference and monitoring (MS4) ---------------------------------------------------
+# HiveWatch allows polling until the project ends (permission of 19.10.2026). After this
+# day the feature pipeline stops and the page keeps the last forecast with a note.
+POLLING_END = date(2027, 1, 10)
+
+# Drift: shift of the mean of the last DRIFT_WINDOW_DAYS against the same calendar days in
+# the champion's training years, in standard deviations of the reference. One value per day.
+# The same days of the year matter, because temperature and radiation change fast with the
+# season. PSI was tried first: on 28 daily values it is above 0.25 in almost every week of
+# 2026 (median 0.4 to 0.7), so it would always warn. The shift stays below 0.5 in most
+# weeks and passes 1 only in clearly unusual periods, such as the hot July of 2026.
+DRIFT_WINDOW_DAYS = 28
+DRIFT_WATCH = 0.5
+DRIFT_WARNING = 1.0
+DRIFT_FEATURES = ("tmax", "tmin", "precip_sum", "shortwave_sum", "wind_max")
 REGISTRY_COLLECTION = "nectarflow-forecast"
 CHAMPION_ALIAS = "champion"
 

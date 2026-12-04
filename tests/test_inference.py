@@ -1,0 +1,233 @@
+"""Inference pipeline on synthetic data: forecast, input checks, monitoring, page, deploy, rollback."""
+
+import json
+from datetime import date, timedelta
+from types import SimpleNamespace
+
+import mlflow
+import numpy as np
+import pandas as pd
+import pytest
+from mlflow.exceptions import MlflowException
+
+from nectarflow.common.config import POLLING_END
+from nectarflow.features import pipeline
+from nectarflow.features import store as fs
+from nectarflow.inference import deploy, monitor, predict, run, site
+from nectarflow.training import data, registry, train
+from nectarflow.training.registry import LocalRegistry, MlflowRegistry
+from tests.test_training import LAST, synthetic_store, tracking  # noqa: F401
+
+TODAY = LAST  # last issue date of the synthetic store
+
+
+@pytest.fixture(scope="module")
+def store_root(tmp_path_factory):
+    return synthetic_store(tmp_path_factory.mktemp("store"))
+
+
+@pytest.fixture(scope="module")
+def features(store_root):
+    return predict.load_features(store_root)
+
+
+@pytest.fixture(scope="module")
+def model_dir(store_root, tmp_path_factory):
+    """A model trained up to 2025, like the first champion of the evaluation protocol."""
+    frame = data.split_by_issue(data.load_frame(store_root), last=date(2025, 12, 22))
+    booster = train.fit(frame, {"num_leaves": 7, "learning_rate": 0.1}, 30, None, False)
+    return train.save_model(booster, frame, tmp_path_factory.mktemp("model") / "m", data_revision="rev0")
+
+
+@pytest.fixture(scope="module")
+def champion(model_dir, tmp_path_factory):
+    reg = LocalRegistry(tmp_path_factory.mktemp("registry"))
+    reg.register(model_dir, promote=True)
+    return reg.champion()
+
+
+# --- forecast and input checks ---------------------------------------------------------
+
+
+def test_forecast_carries_version_revision_and_baselines(features, champion):
+    rows = predict.predict_issue(features, TODAY, champion, "rev1")
+    assert list(rows["h"]) == list(range(1, 11)) and rows["prediction"].notna().all()
+    assert set(rows["model_version"]) == {champion.version} and set(rows["data_revision"]) == {"rev1"}
+    assert rows[["persistence", "climatology"]].notna().all().all() and set(rows["source"]) == {"live"}
+    assert rows["predicted_at"].iloc[0].startswith(str(date.today().year))
+
+
+def test_missing_feature_rows_give_no_forecast(features, champion):
+    assert predict.predict_issue(features, date(2030, 1, 1), champion, "rev1") is None
+
+
+def test_input_checks(features, champion):
+    rows = features[features["issue_date"] == TODAY]
+    cols = champion.meta["feature_columns"]
+    predict.check_inputs(rows, cols)
+    with pytest.raises(predict.InputError, match="horizons"):
+        predict.check_inputs(rows.iloc[:9], cols)
+    with pytest.raises(predict.InputError, match="missing"):
+        predict.check_inputs(rows.drop(columns="tmax"), cols)
+    with pytest.raises(predict.InputError, match="precip_sum"):
+        predict.check_inputs(rows.assign(precip_sum=-1.0), cols)
+    with pytest.raises(predict.InputError, match="wind_max"):
+        predict.check_inputs(rows.assign(wind_max=np.nan), cols)
+
+
+def test_backfill_is_out_of_sample(features, champion):
+    rows = predict.backfill(features, TODAY - timedelta(days=1), champion, "rev1")
+    assert rows["issue_date"].min() > date.fromisoformat(champion.meta["train_end"])
+    assert rows["issue_date"].max() == TODAY - timedelta(days=1) and set(rows["source"]) == {"backfill"}
+
+
+# --- monitoring ------------------------------------------------------------------------
+
+
+def test_live_mae_scores_only_final_labels_on_the_same_rows():
+    d1, d2, d3 = date(2026, 6, 1), date(2026, 6, 2), date(2026, 6, 3)
+    log = pd.DataFrame(
+        {
+            "target_date": [d1, d2, d3, d1],
+            "model_version": ["v1", "v1", "v1", "v1"],
+            "source": ["live", "live", "live", "backfill"],
+            "prediction": [1.0, 2.0, 3.0, 0.0],
+            "persistence": [0.0, np.nan, 0.0, 0.0],
+            "climatology": [0.5, 0.5, 0.5, 0.5],
+        }
+    )
+    labels = pd.DataFrame({"date": [d1, d2, d3], "label": [1.5, 2.0, 0.0], "is_final": [True, True, False]})
+    mae = monitor.live_mae(log, labels).set_index("source")
+    assert mae.loc["live", "n"] == 1  # d2 lacks persistence, d3 is not final
+    assert mae.loc["live", "prediction"] == pytest.approx(0.5) and mae.loc["live", "persistence"] == 1.5
+    assert mae.loc["backfill", "prediction"] == pytest.approx(1.5)
+    assert monitor.live_mae(pd.DataFrame(), labels).empty
+
+
+def test_shift_is_small_for_the_same_distribution_and_large_for_a_move():
+    rng = np.random.default_rng(0)
+    ref = rng.normal(0, 1, 60)
+    assert abs(monitor.shift(ref, rng.normal(0, 1, 28))) < 0.5
+    assert monitor.shift(ref, rng.normal(2, 1, 28)) > 1.0
+    assert np.isnan(monitor.shift(ref, np.ones(5)))  # too few days
+
+
+def test_drift_warns_on_a_shift_in_the_current_window(store_root, features):
+    labels = pd.read_parquet(store_root / fs.LABELS_PATH)
+    train_end = date(2025, 12, 31)
+    calm = monitor.drift(features, labels, TODAY, train_end).set_index("name")
+    hot = features.copy()
+    hot.loc[hot["issue_date"] > TODAY - timedelta(days=28), "tmax"] += 15
+    shifted = monitor.drift(hot, labels, TODAY, train_end).set_index("name")
+    assert calm.loc["tmax", "status"] != "warning" and shifted.loc["tmax", "status"] == "warning"
+    assert set(calm.index) == {"tmax", "tmin", "precip_sum", "shortwave_sum", "wind_max", "label"}
+
+
+# --- page, daily run, end of polling ---------------------------------------------------
+
+
+def test_page_shows_forecast_version_and_status(features, champion, tmp_path):
+    log = predict.predict_issue(features, TODAY, champion, "rev1")
+    empty_mae = monitor.live_mae(pd.DataFrame(), pd.DataFrame(columns=["date", "label", "is_final"]))
+    drift_table = pd.DataFrame({"name": ["tmax"], "shift": [0.2], "status": ["stable"]})
+    health = site.build(tmp_path, log, empty_mae, drift_table, TODAY)
+    assert health["status"] == "ok" and health["model_version"] == champion.version
+    assert health["feature_time"] == str(TODAY) and health["data_revision"] == "rev1"
+    page = (tmp_path / "index.html").read_text()
+    assert f"model {champion.version}" in page and "<svg" in page and "HiveWatch" in page
+    assert json.loads((tmp_path / "health.json").read_text())["deploy_id"]
+    assert site.build(tmp_path, log, empty_mae, drift_table, TODAY + timedelta(days=1))["status"] == "stale"
+    assert (
+        site.build(tmp_path, log, empty_mae, drift_table, POLLING_END + timedelta(days=1))["status"]
+        == "polling_ended"
+    )
+
+
+def test_daily_run_writes_forecast_monitoring_and_page(store_root, champion, tmp_path):
+    store = fs.FeatureStore(tmp_path / "out")
+    health, mae, _ = run.daily(store_root, "rev1", store, champion, TODAY, tmp_path / "site")
+    assert health["status"] == "ok"
+    assert (tmp_path / "out" / predict.predictions_path(TODAY, champion.version)).exists()
+    assert (tmp_path / "out" / monitor.monitoring_path(TODAY)).exists()
+    assert (tmp_path / "site" / "index.html").exists()
+    # A day without features: nothing new is predicted, the page shows the latest forecast as stale.
+    later = TODAY + timedelta(days=5)
+    stale, _, _ = run.daily(store_root, "rev1", store, champion, later, tmp_path / "site2")
+    assert stale["status"] == "stale" and stale["feature_time"] == str(TODAY)
+
+
+def test_feature_pipeline_stops_after_the_polling_end(monkeypatch):
+    class AfterEnd(pipeline.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return pipeline.datetime(2027, 1, 11, 9, 0, tzinfo=tz)
+
+    monkeypatch.setattr(pipeline, "datetime", AfterEnd)
+    monkeypatch.setattr(pipeline, "run", lambda *a, **k: pytest.fail("must not poll after the end"))
+    assert pipeline.main(["--local"]) == 0
+
+
+# --- deploy and smoke test -------------------------------------------------------------
+
+
+def test_space_url():
+    assert (
+        deploy.space_url("Whalesharkking/nectarflow") == "https://whalesharkking-nectarflow.static.hf.space"
+    )
+
+
+def test_smoke_test_accepts_only_this_build():
+    build = {"deploy_id": "42", "model_version": "v1", "status": "ok"}
+
+    def server(body):
+        return SimpleNamespace(get=lambda *a, **k: SimpleNamespace(ok=True, json=lambda: body))
+
+    assert deploy.smoke_test("https://x", build, http=server(build), timeout_s=0) == build
+    with pytest.raises(RuntimeError, match="does not serve this build"):
+        deploy.smoke_test("https://x", build, http=server({**build, "deploy_id": "41"}), timeout_s=0)
+
+
+# --- rollback and the CLI against a local MLflow store ---------------------------------
+
+
+def test_rollback_moves_the_champion_alias(model_dir, tmp_path, tracking):  # noqa: F811
+    reg = MlflowRegistry(tmp_path / "cache")
+    for promote in (True, True):
+        with mlflow.start_run():
+            reg.register(model_dir, promote=promote)
+    assert reg.champion().version == "v2"
+    reg.set_champion("v1")
+    assert reg.champion().version == "v1"
+    with pytest.raises(MlflowException):
+        reg.set_champion("v9")
+    with pytest.raises(ValueError):
+        reg.set_champion("latest")
+
+
+def test_registry_cli_and_inference_main_offline(store_root, model_dir, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("HF_DATASET_REPO", "user/features")
+    monkeypatch.setenv("MLFLOW_DISABLE_TELEMETRY", "true")
+    monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+    monkeypatch.setattr(fs, "download_revision", lambda *a, **k: (store_root, "rev-main"))
+    before = mlflow.get_tracking_uri(), mlflow.get_registry_uri()
+    try:
+        assert run.main(["--local", "--today", str(TODAY)]) == 1  # no MLflow server configured
+        registry.use_local_store(tmp_path / "data")
+        mlflow.set_experiment("nectarflow")
+        with mlflow.start_run():
+            MlflowRegistry(tmp_path / "c").register(model_dir, promote=True)
+        assert registry.main(["champion", "--offline"]) == 0
+        assert "champion: v1" in capsys.readouterr().out
+        assert registry.main(["set-champion", "--offline"]) == 2  # version missing
+
+        site_dir = tmp_path / "site"
+        assert run.main(["--offline", "--local", "--today", str(TODAY), "--site-dir", str(site_dir)]) == 0
+        assert json.loads((site_dir / "health.json").read_text())["model_version"] == "v1"
+        runs = mlflow.search_runs(experiment_names=["nectarflow-inference"], output_format="list")
+        assert runs and runs[0].data.tags["model_version"] == "v1" and "drift_tmax" in runs[0].data.metrics
+    finally:
+        mlflow.end_run()
+        mlflow.set_tracking_uri(before[0])
+        mlflow.set_registry_uri(before[1])

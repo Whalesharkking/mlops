@@ -40,7 +40,7 @@ def synthetic_store(root, first=FIRST, last=LAST, missing=(date(2025, 8, 5),)):
         rows = pd.DataFrame({"issue_date": issue, "target_date": targets, "h": list(HORIZONS)})
         rows["tmax"] = by_day.loc[targets, "tmax"].to_numpy() + rng.normal(0, 0.5, 10)
         for col in ("tmin", "precip_sum", "shortwave_sum", "wind_max"):
-            rows[col] = rng.normal(0, 1, 10)
+            rows[col] = np.abs(rng.normal(0, 1, 10))  # noise in a plausible, non-negative range
         rows["n_hours"] = [23] + [24] * 9
         prev = issue - timedelta(days=2)
         for k in (1, 3, 7, 14):

@@ -19,7 +19,7 @@ from datetime import date, datetime, timedelta
 import pandas as pd
 import requests
 
-from nectarflow.common.config import FINAL_LAG_DAYS, TZ, WEATHER_ARCHIVE_START, Settings
+from nectarflow.common.config import FINAL_LAG_DAYS, POLLING_END, TZ, WEATHER_ARCHIVE_START, Settings
 from nectarflow.features import store as fs
 from nectarflow.features.compute import build_climatology, build_feature_rows
 from nectarflow.features.hivewatch import fetch_full_history, fetch_n_scales
@@ -187,6 +187,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     settings = Settings.from_env()
     today = datetime.now(TZ).date()
+    if today > POLLING_END:
+        # HiveWatch allows polling until the project ends (permission of 19.10.2026).
+        log.info("polling ended on %s, nothing to do", POLLING_END)
+        return 0
     start = args.start or today
     end = args.end or today
 

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nectar-Flow Forecast</title>
+<style>
+body { font: 15px/1.5 system-ui, sans-serif; max-width: 760px; margin: 0 auto; padding: 16px; color: #1d1d1d; background: #fff; }
+h1 { font-size: 1.5em; margin: .2em 0; }
+h2 { font-size: 1.1em; margin-top: 1.6em; }
+.status { display: inline-block; padding: 2px 8px; border-radius: 4px; font-weight: 600; }
+.ok { background: #dff3e3; color: #1a6b30; }
+.stale, .polling_ended { background: #fdf0d5; color: #7a5200; }
+.meta { color: #555; font-size: .9em; }
+.note { color: #7a5200; }
+svg { width: 100%; height: auto; }
+.tick { font-size: 11px; fill: #666; text-anchor: middle; }
+.end { text-anchor: end; }
+.zero { stroke: #bbb; stroke-dasharray: 4 3; }
+.legend span { margin-right: 14px; font-size: .9em; }
+.legend i { display: inline-block; width: 12px; height: 3px; margin-right: 5px; vertical-align: middle; }
+.t { border-collapse: collapse; width: 100%; font-size: .9em; }
+.t th, .t td { padding: 3px 8px; text-align: right; border-bottom: 1px solid #eee; }
+.wrap { overflow-x: auto; }
+</style>
+</head>
+<body>
+<h1>Nectar-Flow Forecast</h1>
+<p>Net weight change of the hives in the HiveWatch region Nordalpen in kg per day, for today and the next
+nine days. Above zero the colonies bring in more nectar than they use.</p>
+<p><span class="status $status">$status_text</span></p>
+<p class="meta">Issue date $feature_time · predicted at $predicted_at · model $model_version
+· data revision $data_revision · code $code_commit</p>
+<div class="wrap">$forecast</div>
+<h2>Live error</h2>
+<p class="meta">MAE in kg/day on forecasts whose day is measured and final, two days after the day.
+Rows marked "backfill" are forecasts of the first champion for 2026, made before the system went live.</p>
+<div class="wrap">$live_error</div>
+<h2>Drift</h2>
+<p class="meta">Mean of the last 28 days against the same days in the training years, in standard deviations.
+Above 1 is a warning to look at, the weather of this year is unusual. It does not stop anything.</p>
+<div class="wrap">$drift</div>
+<p class="meta">Hive data: HiveWatch (www.hivewatch.ch). Weather: Open-Meteo.com (CC BY 4.0), ECMWF IFS.
+Code and documentation: <a href="https://github.com/Whalesharkking/mlops">github.com/Whalesharkking/mlops</a>.</p>
+</body>
+</html>
