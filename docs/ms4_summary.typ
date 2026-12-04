@@ -33,6 +33,7 @@
   - Every deploy is checked. After the upload the job polls the live `health.json` until it shows the deploy id and model version of this build, otherwise it fails.
   - Drift as a shift of the mean, not PSI. On 28 daily values the PSI was above 0.25 in almost every week of 2026, so it would always warn. The shift compares the last 28 days with the same days in the training years and passes one standard deviation only in clearly unusual weeks, such as the hot July of 2026. Neither drift nor the live error triggers a retrain, the weekly retrain with its gate decides.
   - The live error would be empty for weeks, because a day is final only two days later. So the first champion, trained up to 2025, forecast all of 2026 once. These rows are out of sample and shown as `backfill`, apart from the live rows.
+  - Every scheduled run is started by cron-job.org, now also the weekly retrain. GitHub started the first scheduled retrain 13 hours late.
   - Rollback is two commands, `set-champion vN` in the registry and a new run of the inference workflow.
 - *What it cost:*
   - The live weeks fall into winter, where the error is small for every model and says little about the flow season. The backfill over 2026 covers the season.

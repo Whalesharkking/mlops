@@ -1,11 +1,11 @@
 name: Training pipeline (weekly retrain)
 
 # Weekly retrain from scratch on the newest dataset revision. The gate decides whether the
-# challenger becomes champion. A late start of the GitHub cron does no harm here.
+# challenger becomes champion. Started every Monday at 12:00 UTC by cron-job.org through the
+# GitHub API (see README, Schedule), like the daily run, because GitHub starts scheduled runs
+# hours late. The defaults below are the weekly protocol, so the call needs no inputs.
 # "eval" (manual only) reruns the search and the 2026 test and sets the first champion.
 on:
-  schedule:
-    - cron: "0 12 * * 1" # Monday 12:00 UTC, after the daily feature run
   workflow_dispatch:
     inputs:
       mode:

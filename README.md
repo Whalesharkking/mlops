@@ -279,7 +279,7 @@ Secrets live only in `.env` (gitignored) locally and in GitHub Secrets in CI. `H
 | Workflow | Trigger | What it does |
 |---|---|---|
 | [`feature-daily.yml`](.github/workflows/feature-daily.yml) | daily 08:30 UTC by cron-job.org, or manual | Polls HiveWatch and Open-Meteo, waits up to 2 h for a complete run, writes features, labels and the raw weather run, pushes to the HF Hub. Fails if today's run never completes |
-| [`train.yml`](.github/workflows/train.yml) | weekly Monday 12:00 UTC (GitHub cron), or manual with mode and revision | Weekly retrain with the gate, then the label quality report (it never blocks the training). Manual `eval` reruns the evaluation protocol and uploads `configs/model.json` as artifact |
+| [`train.yml`](.github/workflows/train.yml) | weekly Monday 12:00 UTC by cron-job.org, or manual with mode and revision | Weekly retrain with the gate, then the label quality report (it never blocks the training). Manual `eval` reruns the evaluation protocol and uploads `configs/model.json` as artifact |
 | [`inference.yml`](.github/workflows/inference.yml) | after every daily feature run (`workflow_run`), or manual with an optional backfill | Forecast with the champion, monitoring, page build, deploy to the Static Space and smoke test of the live `health.json`. Exits with an error if today's features are missing, the page then shows the latest forecast as stale |
 | [`backfill.yml`](.github/workflows/backfill.yml) | manual (`workflow_dispatch`) with start, end, force | Same module as the daily run, for a date range |
 | [`ci.yml`](.github/workflows/ci.yml) | push / pull request | Lint (ruff), unit tests, builds and smoke-tests the Docker image, Trivy scan (fails on fixable critical CVEs) |
@@ -287,22 +287,23 @@ Secrets live only in `.env` (gitignored) locally and in GitHub Secrets in CI. `H
 
 The daily, backfill and inference jobs share the `concurrency` group `feature-store`, so they never write at the same time. GitHub keeps only one waiting run per group, so a manual start while another job waits replaces the waiting one.
 
-**How the daily run is started.** GitHub starts scheduled runs hours late. [cron-job.org](https://cron-job.org) therefore triggers the workflow every day at 08:30 UTC through the GitHub API.
+**How the scheduled runs are started.** GitHub starts scheduled runs hours late, the first weekly retrain came 13 hours late. [cron-job.org](https://cron-job.org) therefore starts both scheduled workflows through the GitHub API, the daily run every day at 08:30 UTC and the retrain every Monday at 12:00 UTC, after the daily run and its inference. The inference needs no schedule of its own, it follows the daily run.
 
 ```
 POST https://api.github.com/repos/Whalesharkking/mlops/actions/workflows/feature-daily.yml/dispatches
+POST https://api.github.com/repos/Whalesharkking/mlops/actions/workflows/train.yml/dispatches
 Authorization: Bearer <fine-grained token with Actions read/write on this repo only>
 Body: {"ref": "main"}
 ```
 
-The token is stored only at cron-job.org. To set the trigger up again:
+The token is stored only at cron-job.org and is the same for both jobs. To set the triggers up again:
 
 1. On GitHub, create a fine-grained token (Settings, Developer settings) for this repository only, with the permission Actions read and write.
-2. On cron-job.org, create a job with the URL above, method POST, schedule daily 08:30 UTC.
+2. On cron-job.org, create one job per URL above, method POST, schedule daily 08:30 UTC for `feature-daily.yml` and Monday 12:00 UTC for `train.yml`.
 3. Add the headers `Authorization: Bearer <token>`, `Accept: application/vnd.github+json` and the body `{"ref": "main"}`.
-4. Run the job once by hand and check that a run appears in the Actions tab.
+4. Run each job once by hand and check that a run appears in the Actions tab.
 
-The weekly retrain may start late, so it uses a normal GitHub cron. There is no GitHub cron as fallback for the daily run, because a run started many hours late can fall after midnight, before the new weather run exists. If cron-job.org misses a day, the run can be started by hand in the Actions tab. A missed day can also be filled later with the backfill.
+There is no GitHub cron as fallback, because a run started many hours late can fall after midnight, before the new weather run exists. API triggers also keep working when GitHub disables schedules after 60 days without activity in the repo. If cron-job.org misses a day, a run can be started by hand in the Actions tab, and a missed day can be filled later with the backfill.
 
 ## Tests
 
