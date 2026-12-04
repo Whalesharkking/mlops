@@ -29,9 +29,9 @@
 - *Observability.* Every forecast carries the model version, the dataset revision and the time, in the page, in `health.json` and in the store. Each inference run is logged to MLflow, so the deployed version, the live error and the drift form a time series. The live error compares the model with both baselines on days that are measured and final.
 - *Key decisions:*
   - Batch serving. The features change once a day, so a server that predicts on request would add nothing. The page is static HTML rendered by the pipeline, with no cold start and no JavaScript.
-  - A Static Space instead of the Gradio Space from the proposal. Gradio and Docker Spaces now need a paid plan, Static Spaces are free and are served without compute.
+  - A Static Space instead of the Gradio Space from the proposal. Gradio and Docker Spaces now need a paid plan, Static Spaces are free and are served without compute. So the Docker image runs the pipelines in CI, not the page. The whole system runs on free plans.
   - Every deploy is checked. After the upload the job polls the live `health.json` until it shows the deploy id and model version of this build, otherwise it fails.
-  - Drift as a shift of the mean, not PSI. On 28 daily values the PSI was above 0.25 in almost every week of 2026, so it would always warn. The shift compares the last 28 days with the same days in the training years and passes one standard deviation only in clearly unusual weeks, such as the hot July of 2026. Drift does not trigger a retrain, the weekly retrain with its gate decides.
+  - Drift as a shift of the mean, not PSI. On 28 daily values the PSI was above 0.25 in almost every week of 2026, so it would always warn. The shift compares the last 28 days with the same days in the training years and passes one standard deviation only in clearly unusual weeks, such as the hot July of 2026. Neither drift nor the live error triggers a retrain, the weekly retrain with its gate decides.
   - The live error would be empty for weeks, because a day is final only two days later. So the first champion, trained up to 2025, forecast all of 2026 once. These rows are out of sample and shown as `backfill`, apart from the live rows.
   - Rollback is two commands, `set-champion vN` in the registry and a new run of the inference workflow.
 - *What it cost:*
