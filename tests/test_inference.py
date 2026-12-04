@@ -137,7 +137,7 @@ def test_page_shows_forecast_version_and_status(store_root, features, champion, 
     scales = {"today": 364, "before": 360}
 
     def build(day, folder="site"):
-        return site.build(tmp_path / folder, log, labels, mae, drift_table, scales, day)
+        return site.build(tmp_path / folder, log, mae, drift_table, scales, day)
 
     health = build(TODAY)
     assert health["status"] == "ok" and health["model_version"] == champion.version
@@ -145,6 +145,7 @@ def test_page_shows_forecast_version_and_status(store_root, features, champion, 
     page = (tmp_path / "site" / "index.html").read_text()
     assert f"Model {champion.version}" in page and "<svg" in page and "Up to date" in page
     assert "lower is better" in page and "Max. temperature" in page and "Scales reporting" in page
+    assert "Typical error" in page and 'class="band"' in page and "<details>" in page
     assert "$" not in page  # every template field is filled
     # strict JSON for every file, a missing drift value becomes null
     monitoring = json.loads((tmp_path / "site" / "monitoring.json").read_text())
@@ -161,7 +162,7 @@ def test_page_handles_missing_persistence_and_outliers(features, champion, tmp_p
     labels = pd.read_parquet(store_root / fs.LABELS_PATH)
     empty = monitor.live_mae(pd.DataFrame(), labels)
     drift_table = pd.DataFrame(columns=["name", "shift", "status"])
-    site.build(tmp_path, log, labels, empty, drift_table, {"today": None}, TODAY)
+    site.build(tmp_path, log, empty, drift_table, {"today": None}, TODAY)
     page = (tmp_path / "index.html").read_text()
     assert "n/a" in page and "nan" not in page.lower().replace("nectar", "")
     assert site.ticks(-15.0, 0.0)[0] <= -15.0 and site.ticks(0.0, 0.0) == [0.0]
@@ -171,7 +172,7 @@ def test_page_without_any_forecast(store_root, tmp_path):
     labels = pd.read_parquet(store_root / fs.LABELS_PATH)
     empty = monitor.live_mae(pd.DataFrame(), labels)
     drift_table = pd.DataFrame(columns=["name", "shift", "status"])
-    health = site.build(tmp_path, pd.DataFrame(), labels, empty, drift_table, {"today": None}, TODAY)
+    health = site.build(tmp_path, pd.DataFrame(), empty, drift_table, {"today": None}, TODAY)
     assert health["status"] == "stale" and health["model_version"] is None
     assert "No forecast yet" in (tmp_path / "index.html").read_text()
 

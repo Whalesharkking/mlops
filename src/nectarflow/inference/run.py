@@ -64,9 +64,11 @@ def daily(
     drift_table = monitor.drift(features, labels, today, date.fromisoformat(champion.meta["train_end"]))
     n_scales_path = root / fs.N_SCALES_PATH
     scales = monitor.scale_count(pd.read_parquet(n_scales_path) if n_scales_path.exists() else None, today)
-    store.write(monitor.monitoring_path(today), monitor.snapshot(today, mae, drift_table, scales))
-    health = site.build(site_dir, log_rows, labels, mae, drift_table, scales, today)
-    store.push(f"inference {today}: model {champion.version}, status {health['status']}")
+    if today <= POLLING_END:
+        # store first, so a page is only deployed if its forecast and monitoring are in the store
+        store.write(monitor.monitoring_path(today), monitor.snapshot(today, mae, drift_table, scales))
+        store.push(f"inference {today}: model {champion.version}")
+    health = site.build(site_dir, log_rows, mae, drift_table, scales, today)
     return health, mae, drift_table
 
 
@@ -150,7 +152,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         health, mae, drift_table = daily(root, revision, store, champion, today, args.site_dir)
-    track(health, mae, drift_table, revision)
+    if health["status"] != "polling_ended":
+        track(health, mae, drift_table, revision)
     for r in drift_table.itertuples():
         log.info("drift %s: shift %+.2f sd (%s)", r.name, r.shift, r.status)
     log.info(

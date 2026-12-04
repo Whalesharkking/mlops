@@ -10,13 +10,19 @@ import json
 import math
 import os
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from string import Template
 
 import pandas as pd
 
-from nectarflow.common.config import DRIFT_WARNING, DRIFT_WATCH, DRIFT_WINDOW_DAYS, EVAL_TARGET, POLLING_END
+from nectarflow.common.config import (
+    DRIFT_WARNING,
+    DRIFT_WATCH,
+    DRIFT_WINDOW_DAYS,
+    FINAL_LAG_DAYS,
+    POLLING_END,
+)
 
 PAGE = Template(Path(__file__).with_name("page.html").read_text())
 
@@ -38,7 +44,7 @@ Hive data: HiveWatch (www.hivewatch.ch). Weather: Open-Meteo.com (CC BY 4.0).
 SERIES = {
     "prediction": ("Model", "#c26a00", False),
     "climatology": ("Climatology", "#2f6fc4", False),
-    "persistence": ("Persistence", "#6b6b6b", True),
+    "persistence": ("Persistence", "#6b7280", True),
 }
 INPUT_NAMES = {
     "tmax": "Max. temperature",
@@ -49,6 +55,7 @@ INPUT_NAMES = {
     "label": "Hive weight change",
 }
 WEEKDAYS = ("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
+SOURCES = {"live": "live forecasts", "backfill": "past forecasts"}
 
 
 def day_text(d: date) -> str:
@@ -95,16 +102,19 @@ def health(latest: pd.DataFrame, status: str, today: date) -> dict:
 
 def status_text(status: str, latest: pd.DataFrame, info: dict, today: date) -> str:
     if latest.empty:
-        return "No forecast yet."
+        return "No forecast yet"
     issued = latest["issue_date"].iloc[0]
     if status == "ok":
-        return f"Up to date. Forecast made on {time_text(info['predicted_at'])}."
+        return f"Up to date · {time_text(info['predicted_at'])}"
     if status == "polling_ended":
-        ended = f"Data collection ended on {POLLING_END:%d.%m.%Y}."
-        return f"{ended} This is the last forecast, from {issued:%d.%m.%Y}."
-    return (
-        f"No forecast for today yet. The latest is from {issued:%d.%m.%Y}, {(today - issued).days} days old."
-    )
+        return f"Data collection ended {POLLING_END:%d.%m.%Y} · last forecast {issued:%d.%m.%Y}"
+    age = (today - issued).days
+    return f"No forecast today · latest from {issued:%d.%m.%Y}, {age} day{'' if age == 1 else 's'} old"
+
+
+def typical_error(mae: pd.DataFrame) -> float | None:
+    """Model MAE of the column with the most scored forecasts."""
+    return None if mae.empty else float(mae.loc[mae["n"].idxmax(), "prediction"])
 
 
 def ticks(low: float, high: float) -> list[float]:
@@ -116,15 +126,18 @@ def ticks(low: float, high: float) -> list[float]:
     return [round(i * step, 2) for i in range(math.floor(low / step), math.ceil(high / step) + 1)]
 
 
-def chart(latest: pd.DataFrame) -> str:
-    """Line chart of the ten forecast days, model and both baselines, in kg/day."""
-    w, h, left, right, top, bottom = 640, 320, 76, 28, 14, 34
+def chart(latest: pd.DataFrame, error: float | None) -> str:
+    """The ten forecast days in kg/day: model with its typical error band, and both baselines."""
+    w, h, left, right, top, bottom = 640, 300, 74, 20, 12, 40
     series = {k: latest[k].astype(float).tolist() for k in SERIES if latest[k].notna().any()}
-    values = [v for s in series.values() for v in s if not math.isnan(v)] + [0.0]
-    grid = ticks(min(values), max(values))
+    model = series.get("prediction", [])
+    band = [(v - error, v + error) for v in model] if error else []
+    values = [v for s in series.values() for v in s if not math.isnan(v)]
+    grid = ticks(
+        min([*values, *(b for p in band for b in p), 0.0]), max([*values, *(b for p in band for b in p), 0.0])
+    )
     low, high = grid[0], grid[-1]
     days = list(latest["target_date"])
-    mid = top + (h - top - bottom) / 2
 
     def x(i: int) -> float:
         return left + i * (w - left - right) / max(len(days) - 1, 1)
@@ -132,59 +145,56 @@ def chart(latest: pd.DataFrame) -> str:
     def y(v: float) -> float:
         return top + (high - v) / ((high - low) or 1) * (h - top - bottom)
 
-    parts = [
-        f'<text x="14" y="{mid:.0f}" class="tick axis" transform="rotate(-90 14 {mid:.0f})">kg/day</text>'
-    ]
+    parts = []
     for v in grid:
         line = "zero" if v == 0 else "grid"
         parts.append(f'<line x1="{left}" x2="{w - right}" y1="{y(v):.1f}" y2="{y(v):.1f}" class="{line}"/>')
-        parts.append(f'<text x="{left - 6}" y="{y(v) + 4:.1f}" class="tick end">{v:+.2f}</text>')
+        parts.append(f'<text x="{left - 8}" y="{y(v) + 4:.1f}" class="tick end">{v:+.2f}</text>')
     for i, d in enumerate(days):
         odd = " odd" if i % 2 else ""
-        parts.append(f'<text x="{x(i):.1f}" y="{h - 12}" class="tick{odd}">{d:%d.%m.}</text>')
+        parts.append(f'<text x="{x(i):.1f}" y="{h - 14}" class="tick{odd}">{d:%d.%m.}</text>')
+    if band:
+        upper = [f"{x(i):.1f},{y(hi):.1f}" for i, (_, hi) in enumerate(band)]
+        lower = [f"{x(i):.1f},{y(lo):.1f}" for i, (lo, _) in enumerate(band)]
+        parts.append(f'<polygon points="{" ".join(upper + lower[::-1])}" class="band"/>')
     for key, vals in series.items():
         _, color, dashed = SERIES[key]
         pts = " ".join(f"{x(i):.1f},{y(v):.1f}" for i, v in enumerate(vals) if not math.isnan(v))
-        style = ' stroke-dasharray="6 4"' if dashed else ""
-        width = 3 if key == "prediction" else 2
+        style = ' stroke-dasharray="6 5"' if dashed else ""
+        width = 2.5 if key == "prediction" else 1.75
         parts.append(f'<polyline points="{pts}" fill="none" stroke="{color}" stroke-width="{width}"{style}/>')
-    for i, v in enumerate(series.get("prediction", [])):
-        parts.append(f'<circle cx="{x(i):.1f}" cy="{y(v):.1f}" r="3.5" fill="{SERIES["prediction"][1]}"/>')
+    for i, v in enumerate(model):
+        parts.append(f'<circle cx="{x(i):.1f}" cy="{y(v):.1f}" r="3" fill="{SERIES["prediction"][1]}"/>')
 
-    model = latest["prediction"].astype(float)
     desc = (
-        f"Model forecast from {model.min():+.2f} to {model.max():+.2f} kg per day between "
+        f"Model forecast from {min(model):+.2f} to {max(model):+.2f} kg per day between "
         f"{days[0]:%d.%m.} and {days[-1]:%d.%m.}, shown with climatology and persistence."
     )
-    svg = (
+    legend = [
+        f'<span><i class="{"dash" if dashed else ""}" style="border-color:{color}"></i>{name}</span>'
+        for key, (name, color, dashed) in SERIES.items()
+        if key in series
+    ]
+    if band:
+        legend.append(f'<span><i class="swatch"></i>Model ± typical error ({error:.2f})</span>')
+    return (
+        f'<div class="legend"><span class="unit">kg per day</span>{"".join(legend)}</div>'
         f'<svg viewBox="0 0 {w} {h}" role="img" aria-labelledby="ct cd">'
         f'<title id="ct">Forecast of the next ten days</title><desc id="cd">{html.escape(desc)}</desc>'
         f"{''.join(parts)}</svg>"
     )
-    legend = " ".join(
-        f'<span><i class="{"dash" if dashed else ""}" style="border-color:{color}"></i>{name}</span>'
-        for key, (name, color, dashed) in SERIES.items()
-        if key in series
-    )
-    return f'<div class="legend">kg per day · {legend}</div>{svg}'
 
 
-def headline(latest: pd.DataFrame, typical_error: float | None) -> str:
+def headline(latest: pd.DataFrame, error: float | None) -> str:
     model = latest["prediction"].astype(float)
     below, days = int((model < 0).sum()), len(model)
     if below * 2 == days:
         trend = "Gains and losses are balanced"
     else:
         trend = f"The colonies are likely to {'lose' if below * 2 > days else 'gain'} weight"
-    text = (
-        f"Expected change between {model.min():+.2f} and {model.max():+.2f} kg per day. "
-        f"{trend}, the forecast is below zero on {below} of {days} days."
-    )
-    if typical_error is not None:
-        text += (
-            f" The typical error is about {typical_error:.2f} kg per day, "
-            "so small differences between days are not meaningful."
-        )
+    text = f"{trend}, the forecast is below zero on {below} of {days} days."
+    if error is not None and error > model.max() - model.min():
+        text += " The differences between the days are smaller than the typical error."
     return text
 
 
@@ -195,39 +205,33 @@ def _signed(value: float) -> str:
 def forecast_table(latest: pd.DataFrame) -> str:
     rows = []
     for r in latest.itertuples():
-        mark = " (today)" if r.h == 1 else ""
+        first = r.h == 1
         cells = "".join(f"<td>{_signed(getattr(r, k))}</td>" for k in SERIES)
-        rows.append(f"<tr><td>{day_text(r.target_date)}{mark}</td>{cells}</tr>")
+        label = day_text(r.target_date) + (" · today" if first else "")
+        rows.append(f"<tr{' class=today' if first else ''}><td>{label}</td>{cells}</tr>")
     head = "".join(f"<th>{name}</th>" for name, _, _ in SERIES.values())
     return (
+        "<details><summary>Show the values</summary>"
         '<table class="t"><caption>Forecast in kg per day</caption>'
-        f"<thead><tr><th>Day</th>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table>"
+        f"<thead><tr><th>Day</th>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table></details>"
     )
 
 
-def persistence_day(latest: pd.DataFrame, labels: pd.DataFrame) -> str:
-    """The last final day before the issue date, the day persistence repeats."""
+def persistence_day(latest: pd.DataFrame) -> str:
+    """The day persistence repeats: the issue date minus FINAL_LAG_DAYS (``mom_1d``)."""
     if latest["persistence"].isna().all():
-        return " (not available today)"
-    issued = latest["issue_date"].iloc[0]
-    final = labels[labels["is_final"] & labels[EVAL_TARGET].notna()]
-    days = pd.to_datetime(final["date"]).dt.date
-    days = days[days < issued]
-    return f" ({days.max():%d.%m.})" if not days.empty else ""
-
-
-def typical_error(mae: pd.DataFrame) -> float | None:
-    """Model MAE of the column with the most scored forecasts."""
-    return None if mae.empty else float(mae.loc[mae["n"].idxmax(), "prediction"])
+        return " (missing for this forecast)"
+    return f" ({latest['issue_date'].iloc[0] - timedelta(days=FINAL_LAG_DAYS):%d.%m.})"
 
 
 def live_error(mae: pd.DataFrame) -> str:
     if mae.empty:
-        return "<p>No day with a forecast is final yet.</p>"
+        return "<p>No day with a forecast is measured yet.</p>"
     names = {"prediction": "Model", "climatology": "Climatology", "persistence": "Persistence"}
     cols = list(mae.itertuples())
     head = "".join(
-        f"<th>{html.escape(r.model_version)}, {html.escape(r.source)}<br><small>{r.n} forecasts</small></th>"
+        f"<th>{html.escape(SOURCES.get(r.source, r.source))}<br>"
+        f"<small>model {html.escape(r.model_version)}, {r.n} values</small></th>"
         for r in cols
     )
     body = "".join(
@@ -237,10 +241,8 @@ def live_error(mae: pd.DataFrame) -> str:
     best = max(cols, key=lambda r: r.n)  # key sentence for the column with the most forecasts
     base_key = min(("climatology", "persistence"), key=lambda k: getattr(best, k))
     base = getattr(best, base_key)
-    tested = (
-        f"Tested on {best.n} past forecasts" if best.source == "backfill" else f"Over {best.n} live forecasts"
-    )
-    sentence = f"{tested}, the model is off by {best.prediction:.2f} kg per day on average"
+    source = SOURCES.get(best.source, best.source)
+    sentence = f"On {best.n} {source} the model is off by {best.prediction:.2f} kg per day"
     if base > 0:
         gain = (1 - best.prediction / base) * 100
         sentence += (
@@ -248,51 +250,70 @@ def live_error(mae: pd.DataFrame) -> str:
             f"({names[base_key].lower()}, {base:.2f})"
         )
     sources = set(mae["source"])
-    notes = []
-    if "live" in sources:
-        notes.append("Live columns are forecasts made on the day.")
-    else:
-        notes.append("No live forecast is scored yet, a day counts two days after it.")
+    notes = ["One value is one day at one horizon."]
+    if "live" not in sources:
+        notes.append("No live forecast is measured yet, a day is measured two days after it.")
     if "backfill" in sources:
-        notes.append(
-            "Backfill columns are forecasts made afterwards for past days the model did not see in training."
-        )
+        notes.append("Past forecasts were made afterwards for days the model did not see in training.")
     notes.append("Errors are larger in spring and summer, when the colonies gain and lose more weight.")
     table = (
         '<table class="t"><caption>Mean absolute error in kg per day, lower is better</caption>'
         f"<thead><tr><th>Predictor</th>{head}</tr></thead><tbody>{body}</tbody></table>"
     )
-    return f"<p><strong>{sentence}.</strong></p>{table}<p class='meta'>{' '.join(notes)}</p>"
+    return f"<p>{sentence}.</p>{table}<p class='meta'>{' '.join(notes)}</p>"
 
 
-def drift_section(drift_table: pd.DataFrame, scales: dict) -> str:
+def weather_summary(drift_table: pd.DataFrame) -> tuple[str, str]:
+    """Text and status class of the weather tile."""
+    counts = drift_table["status"].value_counts() if not drift_table.empty else pd.Series(dtype=int)
+    if counts.get("warning", 0):
+        return f"{counts['warning']} unusual", "warning"
+    if counts.get("watch", 0):
+        return f"Normal, {counts['watch']} to watch", "watch"
+    if counts.get("stable", 0):
+        return "Normal", "stable"
+    return "No data", "no-data"
+
+
+def drift_section(drift_table: pd.DataFrame) -> str:
     rows = []
     for r in drift_table.itertuples():
         value = "" if pd.isna(r.shift) else f"{r.shift:+.2f}"
         badge = f'<span class="badge {r.status.replace(" ", "-")}">{html.escape(r.status)}</span>'
         name = INPUT_NAMES.get(r.name, html.escape(r.name))
         rows.append(f"<tr><td>{name}</td><td>{value}</td><td>{badge}</td></tr>")
-    table = (
+    return (
         f'<table class="t"><caption>Shift of the last {DRIFT_WINDOW_DAYS} days, in standard deviations'
-        "</caption>"
-        f"<thead><tr><th>Input</th><th>Shift</th><th>Status</th></tr></thead><tbody>{''.join(rows)}</tbody></table>"
+        "</caption><thead><tr><th>Input</th><th>Shift</th><th>Status</th></tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody></table>"
     )
-    if scales.get("today") is not None:
-        before = scales.get("before")
-        ago = f", {DRIFT_WINDOW_DAYS} days ago {before}" if before is not None else ""
-        table += f"<p class='meta'>Scales reporting in the region today: {scales['today']}{ago}.</p>"
-    return table
+
+
+def kpis(latest: pd.DataFrame, error: float | None, drift_table: pd.DataFrame, scales: dict) -> str:
+    """Four tiles at the top: today's forecast, typical error, weather, scales reporting."""
+    weather, cls = weather_summary(drift_table)
+    now, before = scales.get("today"), scales.get("before")
+    tiles = [
+        ("Today", "n/a" if latest.empty else _signed(latest["prediction"].iloc[0]), "kg per day, model"),
+        ("Typical error", "n/a" if error is None else f"±{error:.2f}", "kg per day"),
+        ("Weather", f'<span class="badge {cls}">{weather}</span>', f"last {DRIFT_WINDOW_DAYS} days"),
+        (
+            "Scales reporting",
+            "n/a" if now is None else str(now),
+            f"{now - before:+d} in {DRIFT_WINDOW_DAYS} days"
+            if now is not None and before
+            else "in the region",
+        ),
+    ]
+    return "".join(
+        f'<div class="kpi"><span>{a}</span><b>{b}</b><small>{c}</small></div>' for a, b, c in tiles
+    )
 
 
 def render(
-    latest: pd.DataFrame,
-    labels: pd.DataFrame,
-    mae: pd.DataFrame,
-    drift_table: pd.DataFrame,
-    scales: dict,
-    info: dict,
-    today: date,
+    latest: pd.DataFrame, mae: pd.DataFrame, drift_table: pd.DataFrame, scales: dict, info: dict, today: date
 ) -> str:
+    error = typical_error(mae)
     if latest.empty:
         summary, forecast, repeated = "", "<p>No forecast yet.</p>", ""
     else:
@@ -302,25 +323,27 @@ def render(
             if latest["momentum_missing"].any()
             else ""
         )
-        summary = f"<p class='lead'>{headline(latest, typical_error(mae))}</p>"
-        forecast = note + chart(latest) + forecast_table(latest)
-        repeated = persistence_day(latest, labels)
+        summary = f"<p class='lead'>{headline(latest, error)}</p>"
+        forecast = note + chart(latest, error) + forecast_table(latest)
+        repeated = persistence_day(latest)
     text = {k: html.escape(str(v)) if v is not None else "unknown" for k, v in info.items()}
+    commit = info["code_commit"]
     return PAGE.substitute(
         status=text["status"],
         status_text=html.escape(status_text(info["status"], latest, info, today)),
         model_version=text["model_version"],
+        kpis=kpis(latest, error, drift_table, scales),
         summary=summary,
         forecast=forecast,
         persistence_day=repeated,
         live_error=live_error(mae),
+        window=str(DRIFT_WINDOW_DAYS),
         watch=f"{DRIFT_WATCH:g}",
         warning=f"{DRIFT_WARNING:g}",
-        window=str(DRIFT_WINDOW_DAYS),
-        drift=drift_section(drift_table, scales),
+        drift=drift_section(drift_table),
         model_commit=text["model_git_commit"][:7],
         data_revision=text["data_revision"][:7],
-        page_code="" if info["code_commit"] == "local" else f" · page code {text['code_commit'][:7]}",
+        page_code="" if commit == "local" else f" · page <code>{html.escape(commit[:7])}</code>",
         deploy_id=text["deploy_id"],
     )
 
@@ -332,19 +355,13 @@ def _records(df: pd.DataFrame) -> list[dict]:
 
 
 def build(
-    site_dir: Path,
-    log: pd.DataFrame,
-    labels: pd.DataFrame,
-    mae: pd.DataFrame,
-    drift_table: pd.DataFrame,
-    scales: dict,
-    today: date,
+    site_dir: Path, log: pd.DataFrame, mae: pd.DataFrame, drift_table: pd.DataFrame, scales: dict, today: date
 ) -> dict:
     """Write the page folder. Returns the health document."""
     latest = latest_forecast(log)
     info = health(latest, page_status(latest, today), today)
     site_dir.mkdir(parents=True, exist_ok=True)
-    (site_dir / "index.html").write_text(render(latest, labels, mae, drift_table, scales, info, today))
+    (site_dir / "index.html").write_text(render(latest, mae, drift_table, scales, info, today))
     (site_dir / "health.json").write_text(json.dumps(info, indent=2, default=str))
     (site_dir / "predictions.json").write_text(json.dumps(_records(latest), indent=2))
     monitoring = {"live_mae": _records(mae), "drift": _records(drift_table), "n_scales": scales}
