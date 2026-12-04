@@ -6,10 +6,12 @@
 
 | | |
 |---|---|
-| **Milestone** | MS3, training pipeline (due 03.12.2026) |
+| **Live page** | [whalesharkking-nectarflow.static.hf.space](https://whalesharkking-nectarflow.static.hf.space), status and deployed model in [`health.json`](https://whalesharkking-nectarflow.static.hf.space/health.json) |
+| **Milestone** | MS4, live system (due 10.01.2027). MS3 reviewers see tag `ms3` |
 | **Proposal** | [docs/proposal.pdf](docs/proposal.pdf) |
 | **MS2 summary & review response** | [docs/ms2_summary.pdf](docs/ms2_summary.pdf) |
 | **MS3 summary & review response** | [docs/ms3_summary.pdf](docs/ms3_summary.pdf) |
+| **MS4 summary & review response** | [docs/ms4_summary.pdf](docs/ms4_summary.pdf) |
 | **Feature store** | [Whalesharkking/nectarflow-features](https://huggingface.co/datasets/Whalesharkking/nectarflow-features) (Hugging Face dataset) |
 | **Experiments & model registry** | MLflow on DagsHub, [experiments](https://dagshub.com/Whalesharkking/mlops/experiments) `nectarflow` and [models](https://dagshub.com/Whalesharkking/mlops/models) `nectarflow-forecast` with alias `champion`, also readable through the [registry API](https://dagshub.com/Whalesharkking/mlops.mlflow/api/2.0/mlflow/registered-models/get?name=nectarflow-forecast) |
 
@@ -41,9 +43,11 @@ flowchart LR
   FP["Feature pipeline<br/>daily 08:30 UTC + backfill<br/>GitHub Actions"] -->|"features + labels"| FS[("Feature store<br/>Parquet on HF Hub")]
   FS -->|"read"| TP["Training pipeline<br/>weekly, LightGBM"]
   TP -->|"challenger"| MR[("Model registry<br/>MLflow on DagsHub")]
-  MR -->|"load champion"| IP["Inference pipeline<br/>daily batch"]
+  MR -->|"load champion"| IP["Inference pipeline<br/>daily, after the features"]
   FS -.->|"features at t0"| IP
-  IP --> UI["Gradio UI<br/>HF Spaces"]
+  IP -->|"forecasts, live MAE, drift"| FS
+  IP -->|"metrics per day"| MR
+  IP -->|"deploy + smoke test"| UI["Static page<br/>HF Static Space"]
 ```
 
 | Component | Status |
@@ -51,7 +55,7 @@ flowchart LR
 | Feature pipeline (daily + backfill) | Done in MS2, see [`src/nectarflow/features/`](src/nectarflow/features/) |
 | Feature store (Parquet on HF Hub) | Done in MS2, layout in [Feature store](#feature-store) |
 | Training pipeline + MLflow registry | Done in MS3, see [`src/nectarflow/training/`](src/nectarflow/training/) |
-| Inference pipeline + Gradio UI | Planned for MS4 |
+| Inference pipeline, monitoring, live page | Done in MS4, see [`src/nectarflow/inference/`](src/nectarflow/inference/) and [Inference pipeline](#inference-pipeline-and-live-page) |
 
 ## Data sources & permission to use
 
@@ -134,6 +138,9 @@ A Hugging Face dataset repo with versioned Parquet files (“poor man's feature 
 | `raw/openmeteo/run=YYYY-MM-DD.parquet` | the hourly 00 UTC run per location, as fetched | `location`, `time` | once per run |
 | `asof/labels/poll_date=YYYY-MM-DD.parquet` | daily labels of the last 30 days as computed on the poll date | `poll_date`, `date` | every run |
 | `quality/n_scales.parquet` | scale count per poll date | `poll_date` | every run |
+| `predictions/issue_date=YYYY-MM-DD_model=vN.parquet` | the ten forecasts of one day with both baselines, model version, data revision and time | `issue_date`, `h` | once per day and model |
+| `predictions/backfill_model=vN.parquet` | forecasts of a champion for the issue dates after its training data | `issue_date`, `h` | once (manual) |
+| `monitoring/date=YYYY-MM-DD.parquet` | live MAE and drift of that day as `metric`, `key`, `value` | `date` | every inference run |
 
 Every upload is one commit on the Hub, so every run creates a new dataset revision. That revision is the data version logged with each model in MS3. A run first writes to `DATA_DIR` and then uploads the written files. The backfill uploads every 100 issue dates and on errors, and a rerun skips issue dates already in the store.
 
@@ -178,6 +185,36 @@ The training pipeline reads the feature store at one pinned dataset revision, tr
 
 The model meets the success criterion at every horizon. In March to September 2026 (2080 rows) it reaches 0.230 against 0.297 for climatology and 0.369 for persistence.
 
+## Inference pipeline and live page
+
+After every daily feature run the inference pipeline forecasts the next ten days with the champion, checks how the deployed models do, and publishes a static page. Code is in [`src/nectarflow/inference/`](src/nectarflow/inference/), the job is [`inference.yml`](.github/workflows/inference.yml).
+
+| Step | Module | What it does |
+|---|---|---|
+| Forecast | [`predict.py`](src/nectarflow/inference/predict.py) | Loads the model with alias `champion` from the MLflow registry and today's ten feature rows from the newest dataset revision. Checks that all model columns are there, that h = 1…10 is complete and that the weather values are plausible. Stores the forecast with both baselines, model version, data revision and time |
+| Monitor | [`monitor.py`](src/nectarflow/inference/monitor.py) | Live MAE per model version on forecasts whose day is final, next to both baselines on the same rows. Drift per weather input and for the label |
+| Page | [`site.py`](src/nectarflow/inference/site.py) | Writes `index.html`, `health.json`, `predictions.json` and `monitoring.json` |
+| Deploy | [`deploy.py`](src/nectarflow/inference/deploy.py) | Uploads the folder to the Static Space in one commit, then polls the live `health.json` until it shows this deploy id and model version, otherwise the job fails |
+
+**Serving shape: batch.** The features change once a day, so the forecast does too. A server that predicts on request would compute the same ten numbers again for every visitor. The pipeline computes them once and the page is static HTML, rendered with the data, with an inline SVG chart and no JavaScript. A Static Space is served without compute, so it has no cold start and answers the first request after a night without visitors at once. Gradio and Docker Spaces now need a paid plan, which is why the page is not a Gradio app as planned in the proposal.
+
+**Health.** [`health.json`](https://whalesharkking-nectarflow.static.hf.space/health.json) holds `status` (`ok`, `stale` or `polling_ended`), `model_version`, `model_git_commit`, `feature_time` (issue date of the forecast), `predicted_at`, `data_revision`, `code_commit` and `deploy_id`. The page shows the same values. Every inference run is also logged to MLflow (experiment `nectarflow-inference`) with the deployed version, the live MAE and the drift values, so they form a time series.
+
+**Stale data.** If today's features are missing or fail the input checks, nothing new is forecast. The page keeps the latest forecast and says so, and the job ends red. If the label of t0−2 is missing, the momentum inputs are empty, the model still forecasts and the page shows a note.
+
+**Live error.** The first champion was trained up to 2025. Its forecasts for 2026 were made once afterwards (`--backfill`) and are out of sample. They are shown as `backfill`, apart from the forecasts made live each day, so the live error is not empty in the first weeks.
+
+**Drift.** For each weather input and the label, the mean of the last 28 days is compared with the same calendar days in the champion's training years, in standard deviations. Above 0.5 is shown as `watch`, above 1 as `warning`. PSI was tried first, but on 28 daily values it was above 0.25 in almost every week of 2026, so it would always warn. Drift does not trigger a retrain. 28 days are few, and the weekly retrain with its gate decides on new models.
+
+**Rollback in two commands.**
+
+```bash
+uv run python -m nectarflow.training.registry set-champion v1   # move the alias back
+gh workflow run inference.yml                                     # forecast and deploy again
+```
+
+**After the project.** HiveWatch allows polling until 10.01.2027 (`POLLING_END`). From then on the feature pipeline does nothing, and the inference only rebuilds the page with the last forecast and the status `polling_ended`. HiveWatch allows the page to stay online.
+
 ## Run it
 
 ```bash
@@ -211,6 +248,15 @@ uv run python -m nectarflow.training.train --mode retrain --offline
 # label quality from the as-of archive
 uv run python -m nectarflow.features.quality
 
+# inference: today's forecast, monitoring and the page in site/ (--local: nothing is uploaded)
+uv run python -m nectarflow.inference.run --local
+uv run python -m nectarflow.inference.run --backfill   # once, forecasts after the champion's training data
+uv run python -m nectarflow.inference.deploy site      # upload to the Static Space and smoke test
+
+# registry: show the champion, or roll back to an older version
+uv run python -m nectarflow.training.registry champion
+uv run python -m nectarflow.training.registry set-champion v1
+
 # or with Docker (non-root image, locked dependencies)
 docker build -t nectarflow:dev .
 docker run --rm --env-file .env nectarflow:dev
@@ -219,13 +265,14 @@ docker run --rm --env-file .env nectarflow:dev --start 2024-03-14
 
 | Variable | Purpose |
 |---|---|
-| `HF_TOKEN` | write access to the feature-store dataset (training only reads, the dataset is public) |
-| `MLFLOW_TRACKING_URI` | MLflow server for tracking and registry, `https://dagshub.com/<user>/<repo>.mlflow` (training only) |
+| `HF_TOKEN` | fine-grained token with write access to the feature-store dataset and the Space only (training only reads, the dataset is public) |
+| `HF_SPACE_ID` | Static Space of the page, e.g. `user/nectarflow` |
+| `MLFLOW_TRACKING_URI` | MLflow server for tracking and registry, `https://dagshub.com/<user>/<repo>.mlflow` (training and inference) |
 | `MLFLOW_TRACKING_USERNAME`, `MLFLOW_TRACKING_PASSWORD` | DagsHub user and access token for MLflow |
 | `HF_DATASET_REPO` | dataset repo id, e.g. `user/nectarflow-features` |
 | `DATA_DIR` | local working directory (default `data/`, gitignored) |
 
-Secrets live only in `.env` (gitignored) locally and in GitHub Secrets in CI. `HF_DATASET_REPO`, `MLFLOW_TRACKING_URI` and `MLFLOW_TRACKING_USERNAME` are GitHub repository variables, the DagsHub token is the secret `MLFLOW_TRACKING_PASSWORD`.
+Secrets live only in `.env` (gitignored) locally and in GitHub Secrets in CI. `HF_DATASET_REPO`, `HF_SPACE_ID`, `MLFLOW_TRACKING_URI` and `MLFLOW_TRACKING_USERNAME` are GitHub repository variables, the DagsHub token is the secret `MLFLOW_TRACKING_PASSWORD`.
 
 ## Schedule
 
@@ -233,11 +280,12 @@ Secrets live only in `.env` (gitignored) locally and in GitHub Secrets in CI. `H
 |---|---|---|
 | [`feature-daily.yml`](.github/workflows/feature-daily.yml) | daily 08:30 UTC by cron-job.org, or manual | Polls HiveWatch and Open-Meteo, waits up to 2 h for a complete run, writes features, labels and the raw weather run, pushes to the HF Hub. Fails if today's run never completes |
 | [`train.yml`](.github/workflows/train.yml) | weekly Monday 12:00 UTC (GitHub cron), or manual with mode and revision | Weekly retrain with the gate, then the label quality report (it never blocks the training). Manual `eval` reruns the evaluation protocol and uploads `configs/model.json` as artifact |
+| [`inference.yml`](.github/workflows/inference.yml) | after every daily feature run (`workflow_run`), or manual with an optional backfill | Forecast with the champion, monitoring, page build, deploy to the Static Space and smoke test of the live `health.json`. Exits with an error if today's features are missing, the page then shows the latest forecast as stale |
 | [`backfill.yml`](.github/workflows/backfill.yml) | manual (`workflow_dispatch`) with start, end, force | Same module as the daily run, for a date range |
 | [`ci.yml`](.github/workflows/ci.yml) | push / pull request | Lint (ruff), unit tests, builds and smoke-tests the Docker image, Trivy scan (fails on fixable critical CVEs) |
 | [`render-pdf.yml`](.github/workflows/render-pdf.yml) | push to `docs/` | Renders the Typst docs to PDF |
 
-The daily and backfill jobs share the `concurrency` group `feature-store`, so they never write at the same time.
+The daily, backfill and inference jobs share the `concurrency` group `feature-store`, so they never write at the same time.
 
 **How the daily run is started.** GitHub starts scheduled runs hours late. [cron-job.org](https://cron-job.org) therefore triggers the workflow every day at 08:30 UTC through the GitHub API.
 
@@ -273,6 +321,7 @@ Tests, lint and format check run without network in CI on every push:
 - [`test_hivewatch.py`](tests/test_hivewatch.py) checks the retry on outages and the immediate failure on client errors.
 - [`test_quality.py`](tests/test_quality.py) checks the missing-label shares and the label changes from as-of snapshots.
 - [`test_training.py`](tests/test_training.py) runs the training pipeline on synthetic data. It checks the join on `target_date` with final labels only, the pinned revision, that CV folds never share a target and keep issue dates whole, that all predictors are scored on the same rows, every branch of the gate and the refusal of a champion that saw the holdout. Both protocols run end to end against a local MLflow store with the real registry code. The champion alias follows the gate, a second evaluation never replaces the champion, a retrain without champion stops, and two fits give the same predictions. Only a missing model or alias counts as no champion, a server error is raised, and one run holds at most one model.
+- [`test_inference.py`](tests/test_inference.py) checks that a forecast carries model version, revision and both baselines, the input checks, that the backfill stays out of sample, the live MAE on final labels and the same rows only, the drift warning on a shifted window, the page status ok, stale and polling ended, the daily run end to end, that the feature pipeline stops after the polling end, that the smoke test accepts only this build, the rollback in the registry, and the inference and registry CLI against a local MLflow store.
 - [`test_store.py`](tests/test_store.py) checks the upload to the Hub with a fake API. Written files and the dataset card go up in one commit, files already on the Hub are skipped and local mode never uploads.
 
 ## Repository layout
@@ -295,6 +344,12 @@ src/nectarflow/
     gate.py             champion/challenger gate
     registry.py         MLflow model registry (plus a folder registry as test double)
     train.py            entry point for evaluation and weekly retrain
+  inference/
+    predict.py          champion forecast with input checks, prediction log
+    monitor.py          live MAE per model version, drift per input
+    site.py, page.html  static page, health.json
+    deploy.py           upload to the Static Space and smoke test
+    run.py              entry point for the daily inference and the backfill
 configs/model.json      frozen model parameters from the evaluation protocol
 tests/                  unit tests (run in CI)
 docs/                   proposal, milestone summaries (Typst → PDF via CI)
@@ -304,7 +359,7 @@ pyproject.toml + uv.lock
 .env.example
 ```
 
-Milestones are tagged in Git (`ms2`, `ms3`, …).
+Milestones are tagged in Git (`ms2`, `ms3`, `ms4`).
 
 ## Credits
 
