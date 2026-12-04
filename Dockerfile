@@ -1,4 +1,4 @@
-# Pipeline image (feature pipeline by default, training via --entrypoint): pinned Python, pinned uv, locked dependencies, non-root.
+# Pipeline image (feature pipeline by default, training and inference via --entrypoint): pinned Python, pinned uv, locked dependencies, non-root.
 FROM python:3.14-slim AS builder
 COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never

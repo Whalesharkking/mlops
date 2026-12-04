@@ -56,6 +56,8 @@ jobs:
         run: |
           docker run --rm nectarflow:ci --help
           docker run --rm --entrypoint python nectarflow:ci -m nectarflow.training.train --help
+          docker run --rm --entrypoint python nectarflow:ci -m nectarflow.inference.run --help
+          docker run --rm --entrypoint python nectarflow:ci -m nectarflow.training.registry --help
           docker run --rm --entrypoint python nectarflow:ci -c \
             "from pathlib import Path; from nectarflow.training.train import ModelConfig; ModelConfig.load(Path('configs/model.json'))"
 

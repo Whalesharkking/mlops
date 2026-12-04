@@ -1,0 +1,59 @@
+name: Inference pipeline (daily)
+
+# Runs after every daily feature run, also when that run ended red because the label of
+# t0-2 was missing (the features are written anyway). The inference checks itself whether
+# today's feature rows exist, otherwise the page shows the latest forecast as stale.
+on:
+  workflow_run:
+    workflows: ["Feature pipeline (daily)"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      backfill:
+        description: "forecast all issue dates after the champion's training data (run once)"
+        type: boolean
+        default: false
+
+# Writes predictions and monitoring into the feature store, like the feature jobs.
+concurrency:
+  group: feature-store
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  inference:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion != 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }} # fine-grained, write access to the dataset and the Space only
+      HF_DATASET_REPO: ${{ vars.HF_DATASET_REPO }}
+      HF_SPACE_ID: ${{ vars.HF_SPACE_ID }}
+      MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_TRACKING_URI }}
+      MLFLOW_TRACKING_USERNAME: ${{ vars.MLFLOW_TRACKING_USERNAME }}
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+      MLFLOW_DISABLE_TELEMETRY: "true"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          enable-cache: true
+
+      - name: Install locked dependencies
+        run: uv sync --locked --no-dev
+
+      - name: Backfill forecasts of the champion
+        if: ${{ inputs.backfill }}
+        run: uv run --no-dev python -m nectarflow.inference.run --backfill
+
+      # exit 1 if today's features are missing or invalid, the page is built anyway
+      - name: Forecast, monitor, build the page
+        run: uv run --no-dev python -m nectarflow.inference.run --site-dir site
+
+      # one commit to the Static Space, then the live health.json must show this build
+      - name: Deploy and smoke test
+        if: ${{ !cancelled() && hashFiles('site/health.json') != '' }}
+        run: uv run --no-dev python -m nectarflow.inference.deploy site
