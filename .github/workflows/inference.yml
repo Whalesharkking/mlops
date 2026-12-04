@@ -27,14 +27,6 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion != 'cancelled' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      HF_TOKEN: ${{ secrets.HF_TOKEN }} # fine-grained, write access to the dataset and the Space only
-      HF_DATASET_REPO: ${{ vars.HF_DATASET_REPO }}
-      HF_SPACE_ID: ${{ vars.HF_SPACE_ID }}
-      MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_TRACKING_URI }}
-      MLFLOW_TRACKING_USERNAME: ${{ vars.MLFLOW_TRACKING_USERNAME }}
-      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
-      MLFLOW_DISABLE_TELEMETRY: "true"
     steps:
       - uses: actions/checkout@v7
 
@@ -42,18 +34,36 @@ jobs:
         with:
           enable-cache: true
 
+      # secrets only in the steps that need them, never while packages are installed
       - name: Install locked dependencies
         run: uv sync --locked --no-dev
 
       - name: Backfill forecasts of the champion
         if: ${{ inputs.backfill }}
         run: uv run --no-dev python -m nectarflow.inference.run --backfill
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }} # fine-grained, write access to the dataset and the Space only
+          HF_DATASET_REPO: ${{ vars.HF_DATASET_REPO }}
+          MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_TRACKING_URI }}
+          MLFLOW_TRACKING_USERNAME: ${{ vars.MLFLOW_TRACKING_USERNAME }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+          MLFLOW_DISABLE_TELEMETRY: "true"
 
       # exit 1 if today's features are missing or invalid, the page is built anyway
       - name: Forecast, monitor, build the page
         run: uv run --no-dev python -m nectarflow.inference.run --site-dir site
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }} # fine-grained, write access to the dataset and the Space only
+          HF_DATASET_REPO: ${{ vars.HF_DATASET_REPO }}
+          MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_TRACKING_URI }}
+          MLFLOW_TRACKING_USERNAME: ${{ vars.MLFLOW_TRACKING_USERNAME }}
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+          MLFLOW_DISABLE_TELEMETRY: "true"
 
       # one commit to the Static Space, then the live health.json must show this build
       - name: Deploy and smoke test
         if: ${{ !cancelled() && hashFiles('site/health.json') != '' }}
         run: uv run --no-dev python -m nectarflow.inference.deploy site
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE_ID: ${{ vars.HF_SPACE_ID }}
