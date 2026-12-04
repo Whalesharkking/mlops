@@ -192,13 +192,13 @@ After every daily feature run the inference pipeline forecasts the next ten days
 | Step | Module | What it does |
 |---|---|---|
 | Forecast | [`predict.py`](src/nectarflow/inference/predict.py) | Loads the model with alias `champion` from the MLflow registry and today's ten feature rows from the newest dataset revision. Checks that all model columns are there, that h = 1…10 is complete and that the weather values are plausible. Stores the forecast with both baselines, model version, data revision and time |
-| Monitor | [`monitor.py`](src/nectarflow/inference/monitor.py) | Live MAE per model version on forecasts whose day is final, next to both baselines on the same rows. Drift per weather input and for the label, and the number of scales reporting (MS3 review E4) |
+| Monitor | [`monitor.py`](src/nectarflow/inference/monitor.py) | Live MAE per model version on forecasts whose day is final, next to both baselines on the same rows (one value is one day at one horizon). Drift per weather input and for the label, and the number of scales reporting (MS3 review E4) |
 | Page | [`site.py`](src/nectarflow/inference/site.py) | Writes `index.html`, `health.json`, `predictions.json` and `monitoring.json` |
 | Deploy | [`deploy.py`](src/nectarflow/inference/deploy.py) | Uploads the folder to the Static Space in one commit, then polls the live `health.json` until it shows this deploy id and model version, otherwise the job fails |
 
 **Serving shape: batch.** The features change once a day, so the forecast does too. A server that predicts on request would compute the same ten numbers again for every visitor. The pipeline computes them once and the page is static HTML, rendered with the data, with an inline SVG chart and no JavaScript. A Static Space is served without compute, so it has no cold start and answers the first request after a night without visitors at once. Gradio and Docker Spaces now need a paid plan, which is why the page is not a Gradio app as planned in the proposal. The whole system runs on free plans (GitHub Actions, Hugging Face, DagsHub), with no running costs.
 
-**Health.** [`health.json`](https://whalesharkking-nectarflow.static.hf.space/health.json) holds `status` (`ok`, `stale` or `polling_ended`), `model_version`, `model_git_commit`, `feature_time` (issue date of the forecast), `predicted_at`, `data_revision`, `code_commit` and `deploy_id`. The page shows the status, model version, issue date, prediction time, data revision and code commit. Every inference run is also logged to MLflow (experiment `nectarflow-inference`) with the deployed version, the live MAE and the drift values, so they form a time series.
+**Health.** [`health.json`](https://whalesharkking-nectarflow.static.hf.space/health.json) holds `status` (`ok`, `stale` or `polling_ended`), `model_version`, `model_git_commit`, `feature_time` (issue date of the forecast), `predicted_at`, `data_revision`, `code_commit` and `deploy_id`. The page shows the status with the prediction time in its header, and the model version, its commit, the data revision and the deploy id in its footer. Every inference run is also logged to MLflow (experiment `nectarflow-inference`) with the deployed version, the live MAE and the drift values, so they form a time series.
 
 **Stale data.** If today's features are missing or fail the input checks, nothing new is forecast. The page keeps the latest forecast and says so, and the job ends red. If the label of t0−2 is missing, the momentum inputs are empty, the model still forecasts and the page shows a note.
 
@@ -213,7 +213,7 @@ uv run python -m nectarflow.training.registry set-champion v1   # move the alias
 gh workflow run inference.yml                                     # forecast and deploy again
 ```
 
-**After the project.** HiveWatch allows polling until 10.01.2027 (`POLLING_END`). From then on the feature pipeline does nothing, and the inference only rebuilds the page with the last forecast and the status `polling_ended`. HiveWatch allows the page to stay online.
+**After the project.** HiveWatch allows polling until 10.01.2027 (`POLLING_END`). From then on the feature pipeline does nothing, and the inference writes nothing to the store or to MLflow. It only rebuilds the page with the last forecast and the status `polling_ended`. HiveWatch allows the page to stay online.
 
 ## Run it
 
@@ -285,7 +285,7 @@ Secrets live only in `.env` (gitignored) locally and in GitHub Secrets in CI. `H
 | [`ci.yml`](.github/workflows/ci.yml) | push / pull request | Lint (ruff), unit tests, builds and smoke-tests the Docker image, Trivy scan (fails on fixable critical CVEs) |
 | [`render-pdf.yml`](.github/workflows/render-pdf.yml) | push to `docs/` | Renders the Typst docs to PDF |
 
-The daily, backfill and inference jobs share the `concurrency` group `feature-store`, so they never write at the same time.
+The daily, backfill and inference jobs share the `concurrency` group `feature-store`, so they never write at the same time. GitHub keeps only one waiting run per group, so a manual start while another job waits replaces the waiting one.
 
 **How the daily run is started.** GitHub starts scheduled runs hours late. [cron-job.org](https://cron-job.org) therefore triggers the workflow every day at 08:30 UTC through the GitHub API.
 
