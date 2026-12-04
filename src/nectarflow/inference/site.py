@@ -46,7 +46,7 @@ INPUT_NAMES = {
     "precip_sum": "Precipitation",
     "shortwave_sum": "Solar radiation",
     "wind_max": "Max. wind",
-    "label": "Weight change (target)",
+    "label": "Hive weight change",
 }
 WEEKDAYS = ("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
 
@@ -109,13 +109,16 @@ def status_text(status: str, latest: pd.DataFrame, info: dict, today: date) -> s
 
 def ticks(low: float, high: float) -> list[float]:
     """Round axis values, about four to six of them."""
-    step = next(s for s in (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0) if (high - low) / s <= 6)
+    span = (high - low) or 0.01
+    step = next((s for s in (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0) if span / s <= 6), None)
+    if step is None:  # an outlier far beyond the usual range
+        step = 10.0 ** math.ceil(math.log10(span / 6))
     return [round(i * step, 2) for i in range(math.floor(low / step), math.ceil(high / step) + 1)]
 
 
 def chart(latest: pd.DataFrame) -> str:
     """Line chart of the ten forecast days, model and both baselines, in kg/day."""
-    w, h, left, right, top, bottom = 640, 260, 76, 28, 14, 34
+    w, h, left, right, top, bottom = 640, 320, 76, 28, 14, 34
     series = {k: latest[k].astype(float).tolist() for k in SERIES if latest[k].notna().any()}
     values = [v for s in series.values() for v in s if not math.isnan(v)] + [0.0]
     grid = ticks(min(values), max(values))
@@ -163,24 +166,37 @@ def chart(latest: pd.DataFrame) -> str:
         for key, (name, color, dashed) in SERIES.items()
         if key in series
     )
-    return f'<div class="legend">{legend}</div>{svg}'
+    return f'<div class="legend">kg per day · {legend}</div>{svg}'
 
 
-def headline(latest: pd.DataFrame) -> str:
+def headline(latest: pd.DataFrame, typical_error: float | None) -> str:
     model = latest["prediction"].astype(float)
-    below = int((model < 0).sum())
-    trend = "lose weight" if below > len(model) / 2 else "gain weight"
-    return (
-        f"Expected change between {model.min():+.2f} and {model.max():+.2f} kg per day. The colonies are "
-        f"likely to {trend}, the forecast is below zero on {below} of {len(model)} days."
+    below, days = int((model < 0).sum()), len(model)
+    if below * 2 == days:
+        trend = "Gains and losses are balanced"
+    else:
+        trend = f"The colonies are likely to {'lose' if below * 2 > days else 'gain'} weight"
+    text = (
+        f"Expected change between {model.min():+.2f} and {model.max():+.2f} kg per day. "
+        f"{trend}, the forecast is below zero on {below} of {days} days."
     )
+    if typical_error is not None:
+        text += (
+            f" The typical error is about {typical_error:.2f} kg per day, "
+            "so small differences between days are not meaningful."
+        )
+    return text
+
+
+def _signed(value: float) -> str:
+    return "n/a" if pd.isna(value) else f"{value:+.2f}"
 
 
 def forecast_table(latest: pd.DataFrame) -> str:
     rows = []
     for r in latest.itertuples():
         mark = " (today)" if r.h == 1 else ""
-        cells = "".join(f"<td>{getattr(r, k):+.2f}</td>" for k in SERIES)
+        cells = "".join(f"<td>{_signed(getattr(r, k))}</td>" for k in SERIES)
         rows.append(f"<tr><td>{day_text(r.target_date)}{mark}</td>{cells}</tr>")
     head = "".join(f"<th>{name}</th>" for name, _, _ in SERIES.values())
     return (
@@ -191,11 +207,18 @@ def forecast_table(latest: pd.DataFrame) -> str:
 
 def persistence_day(latest: pd.DataFrame, labels: pd.DataFrame) -> str:
     """The last final day before the issue date, the day persistence repeats."""
+    if latest["persistence"].isna().all():
+        return " (not available today)"
     issued = latest["issue_date"].iloc[0]
     final = labels[labels["is_final"] & labels[EVAL_TARGET].notna()]
     days = pd.to_datetime(final["date"]).dt.date
     days = days[days < issued]
-    return f" (here {days.max():%d.%m.})" if not days.empty else ""
+    return f" ({days.max():%d.%m.})" if not days.empty else ""
+
+
+def typical_error(mae: pd.DataFrame) -> float | None:
+    """Model MAE of the column with the most scored forecasts."""
+    return None if mae.empty else float(mae.loc[mae["n"].idxmax(), "prediction"])
 
 
 def live_error(mae: pd.DataFrame) -> str:
@@ -214,17 +237,32 @@ def live_error(mae: pd.DataFrame) -> str:
     best = max(cols, key=lambda r: r.n)  # key sentence for the column with the most forecasts
     base_key = min(("climatology", "persistence"), key=lambda k: getattr(best, k))
     base = getattr(best, base_key)
-    gain = (1 - best.prediction / base) * 100
-    sentence = (
-        f"<p><strong>Over {best.n} {html.escape(best.source)} forecasts the model is off by "
-        f"{best.prediction:.3f} kg per day on average, {abs(gain):.0f} % {'less' if gain >= 0 else 'more'} "
-        f"than the better baseline ({names[base_key].lower()}, {base:.3f}).</strong></p>"
+    tested = (
+        f"Tested on {best.n} past forecasts" if best.source == "backfill" else f"Over {best.n} live forecasts"
     )
+    sentence = f"{tested}, the model is off by {best.prediction:.2f} kg per day on average"
+    if base > 0:
+        gain = (1 - best.prediction / base) * 100
+        sentence += (
+            f", {abs(gain):.0f} % {'less' if gain >= 0 else 'more'} than the best baseline "
+            f"({names[base_key].lower()}, {base:.2f})"
+        )
+    sources = set(mae["source"])
+    notes = []
+    if "live" in sources:
+        notes.append("Live columns are forecasts made on the day.")
+    else:
+        notes.append("No live forecast is scored yet, a day counts two days after it.")
+    if "backfill" in sources:
+        notes.append(
+            "Backfill columns are forecasts made afterwards for past days the model did not see in training."
+        )
+    notes.append("Errors are larger in spring and summer, when the colonies gain and lose more weight.")
     table = (
         '<table class="t"><caption>Mean absolute error in kg per day, lower is better</caption>'
         f"<thead><tr><th>Predictor</th>{head}</tr></thead><tbody>{body}</tbody></table>"
     )
-    return sentence + table
+    return f"<p><strong>{sentence}.</strong></p>{table}<p class='meta'>{' '.join(notes)}</p>"
 
 
 def drift_section(drift_table: pd.DataFrame, scales: dict) -> str:
@@ -264,7 +302,7 @@ def render(
             if latest["momentum_missing"].any()
             else ""
         )
-        summary = f"<p class='lead'>{headline(latest)}</p>"
+        summary = f"<p class='lead'>{headline(latest, typical_error(mae))}</p>"
         forecast = note + chart(latest) + forecast_table(latest)
         repeated = persistence_day(latest, labels)
     text = {k: html.escape(str(v)) if v is not None else "unknown" for k, v in info.items()}
@@ -278,10 +316,11 @@ def render(
         live_error=live_error(mae),
         watch=f"{DRIFT_WATCH:g}",
         warning=f"{DRIFT_WARNING:g}",
+        window=str(DRIFT_WINDOW_DAYS),
         drift=drift_section(drift_table, scales),
         model_commit=text["model_git_commit"][:7],
         data_revision=text["data_revision"][:7],
-        code_commit=text["code_commit"][:7],
+        page_code="" if info["code_commit"] == "local" else f" · page code {text['code_commit'][:7]}",
         deploy_id=text["deploy_id"],
     )
 

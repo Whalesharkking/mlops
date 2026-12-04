@@ -19,7 +19,7 @@ svg { width: 100%; height: auto; display: block; }
 .tick { font-size: 12px; fill: #555; text-anchor: middle; }
 .end { text-anchor: end; }
 .grid { stroke: #eee; }
-.zero { stroke: #999; stroke-dasharray: 4 3; }
+.zero { stroke: #888; }
 .legend { font-size: .9em; margin: .6em 0 0; }
 .legend span { margin-right: 16px; white-space: nowrap; }
 .legend i { display: inline-block; width: 18px; border-top: 3px solid; margin-right: 6px; vertical-align: middle; }
@@ -34,6 +34,7 @@ dd { margin: 0 0 .2em; }
 .badge { padding: 1px 7px; border-radius: 3px; font-size: .85em; }
 .watch { background: #fdf0d5; color: #6b4700; }
 .warning { background: #fbe0de; color: #8a1c12; }
+.stable { background: #dff3e3; color: #145a28; }
 .no-data { background: #eee; color: #555; }
 .wrap { overflow-x: auto; }
 footer { margin-top: 2.4em; border-top: 1px solid #e6e6e6; padding-top: .8em; }
@@ -47,8 +48,9 @@ footer { margin-top: 2.4em; border-top: 1px solid #e6e6e6; padding-top: .8em; }
 <body>
 <h1>Nectar-Flow Forecast</h1>
 <p>How much the beehives in the HiveWatch region Nordalpen (Central Switzerland) gain or lose in weight per day,
-for today and the next nine days. Above zero the colonies bring in more nectar than they use.</p>
-<p><span class="status $status">$status_text</span> Model $model_version.</p>
+for today and the next nine days. Above zero the colonies bring in more nectar than they use. In winter a small
+loss is normal, the colonies live on their stores.</p>
+<p><span class="status $status">$status_text Model $model_version.</span></p>
 
 <h2>Next ten days</h2>
 $summary
@@ -56,21 +58,19 @@ $summary
 <dl>
 <dt>Model</dt><dd>the current champion, a LightGBM model on the weather forecast and the last measured days.</dd>
 <dt>Climatology</dt><dd>the median change of the same date in 2019 to 2023.</dd>
-<dt>Persistence</dt><dd>the last measured day$persistence_day, repeated for every day. A day counts as measured two days later.</dd>
+<dt>Persistence</dt><dd>the last measured day$persistence_day, repeated for every day. Measurements arrive with a two-day delay.</dd>
 </dl>
 
 <h2>How good is the model?</h2>
 <div class="wrap">$live_error</div>
-<p class="meta">Live rows are forecasts made on the day. Backfill rows were made afterwards for past days the model
-did not see in training. Errors are larger in spring and summer, when the colonies gain and lose more weight.</p>
 
 <h2>Is the weather unusual?</h2>
-<p class="meta">The average of the last 28 days against the same days in the training years, in standard deviations.
+<p class="meta">The average of the last $window days against the same days in the training years, in standard deviations.
 Watch above $watch, warning above $warning, in either direction. It is a reason to look, it does not stop anything.</p>
 <div class="wrap">$drift</div>
 
 <footer class="meta">
-<p>Model $model_version (code $model_commit) · data revision $data_revision · page code $code_commit · deploy $deploy_id ·
+<p>Model $model_version (code $model_commit) · data revision $data_revision$page_code · deploy $deploy_id ·
 <a href="health.json">health.json</a> · <a href="predictions.json">predictions.json</a> · <a href="monitoring.json">monitoring.json</a></p>
 <p>Hive data: HiveWatch (www.hivewatch.ch). Weather: Open-Meteo.com (CC BY 4.0), ECMWF IFS.
 Code and documentation: <a href="https://github.com/Whalesharkking/mlops">github.com/Whalesharkking/mlops</a> (HSLU MLOps HS26).</p>

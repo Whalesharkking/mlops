@@ -145,7 +145,7 @@ def test_page_shows_forecast_version_and_status(store_root, features, champion, 
     page = (tmp_path / "site" / "index.html").read_text()
     assert f"Model {champion.version}" in page and "<svg" in page and "Up to date" in page
     assert "lower is better" in page and "Max. temperature" in page and "Scales reporting" in page
-    assert "$" not in page.replace("$watch", "")  # every template field is filled
+    assert "$" not in page  # every template field is filled
     # strict JSON for every file, a missing drift value becomes null
     monitoring = json.loads((tmp_path / "site" / "monitoring.json").read_text())
     assert monitoring["drift"][1]["shift"] is None and monitoring["n_scales"]["today"] == 364
@@ -153,6 +153,18 @@ def test_page_shows_forecast_version_and_status(store_root, features, champion, 
     stale = build(TODAY + timedelta(days=2), "stale")
     assert stale["status"] == "stale" and "2 days old" in (tmp_path / "stale" / "index.html").read_text()
     assert build(POLLING_END + timedelta(days=1), "end")["status"] == "polling_ended"
+
+
+def test_page_handles_missing_persistence_and_outliers(features, champion, tmp_path, store_root):
+    log = predict.predict_issue(features, TODAY, champion, "rev1").assign(persistence=np.nan)
+    log.loc[0, "climatology"] = -15.0  # far outside the usual range
+    labels = pd.read_parquet(store_root / fs.LABELS_PATH)
+    empty = monitor.live_mae(pd.DataFrame(), labels)
+    drift_table = pd.DataFrame(columns=["name", "shift", "status"])
+    site.build(tmp_path, log, labels, empty, drift_table, {"today": None}, TODAY)
+    page = (tmp_path / "index.html").read_text()
+    assert "n/a" in page and "nan" not in page.lower().replace("nectar", "")
+    assert site.ticks(-15.0, 0.0)[0] <= -15.0 and site.ticks(0.0, 0.0) == [0.0]
 
 
 def test_page_without_any_forecast(store_root, tmp_path):
@@ -217,6 +229,36 @@ def test_space_url():
     )
 
 
+def test_deploy_uploads_and_checks_this_build(tmp_path, monkeypatch):
+    monkeypatch.setenv("GITHUB_RUN_ID", "77")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+    info = site.health(pd.DataFrame(), "stale", TODAY)
+    assert info["deploy_id"] == "77-2"  # a re-run never passes with the page of the first attempt
+    (tmp_path / "health.json").write_text(json.dumps(info))
+    calls = {}
+
+    class FakeApi:
+        def __init__(self, token):
+            calls["token"] = token
+
+        def create_repo(self, repo_id, **kwargs):
+            calls["repo"] = (repo_id, kwargs["space_sdk"])
+
+        def upload_folder(self, **kwargs):
+            calls["folder"] = kwargs["folder_path"]
+            return SimpleNamespace(oid="abcdef123456")
+
+    monkeypatch.setattr(deploy, "HfApi", FakeApi)
+    monkeypatch.setattr(deploy, "smoke_test", lambda url, expected: calls.update(url=url, expected=expected))
+    monkeypatch.setenv("HF_SPACE_ID", "Whalesharkking/nectarflow")
+    monkeypatch.setenv("HF_TOKEN", "hf_test")
+    assert deploy.main([str(tmp_path)]) == 0
+    assert calls["repo"] == ("Whalesharkking/nectarflow", "static") and calls["folder"] == tmp_path
+    assert calls["expected"] == {"deploy_id": "77-2", "model_version": None, "status": "stale"}
+    monkeypatch.delenv("HF_SPACE_ID")
+    assert deploy.main([str(tmp_path)]) == 1
+
+
 def test_smoke_test_accepts_only_this_build():
     build = {"deploy_id": "42", "model_version": "v1", "status": "ok"}
 
@@ -226,6 +268,8 @@ def test_smoke_test_accepts_only_this_build():
     assert deploy.smoke_test("https://x", build, http=server(build), timeout_s=0) == build
     with pytest.raises(RuntimeError, match="does not serve this build"):
         deploy.smoke_test("https://x", build, http=server({**build, "deploy_id": "41"}), timeout_s=0)
+    with pytest.raises(RuntimeError, match="does not serve this build"):
+        deploy.smoke_test("https://x", build, http=server(["not", "a", "dict"]), timeout_s=0)
 
 
 # --- rollback and the CLI against a local MLflow store ---------------------------------
