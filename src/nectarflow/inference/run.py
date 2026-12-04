@@ -68,7 +68,8 @@ def daily(
         # store first, so a page is only deployed if its forecast and monitoring are in the store
         store.write(monitor.monitoring_path(today), monitor.snapshot(today, mae, drift_table, scales))
         store.push(f"inference {today}: model {champion.version}")
-    health = site.build(site_dir, log_rows, mae, drift_table, scales, today)
+    history = monitor.recent(log_rows, labels, today)
+    health = site.build(site_dir, log_rows, mae, drift_table, scales, history, today)
     return health, mae, drift_table
 
 

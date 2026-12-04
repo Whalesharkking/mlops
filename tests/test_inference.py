@@ -135,9 +135,11 @@ def test_page_shows_forecast_version_and_status(store_root, features, champion, 
         {"name": ["tmax", "label"], "shift": [0.7, np.nan], "status": ["watch", "no data"]}
     )
     scales = {"today": 364, "before": 360}
+    past = predict.backfill(features, TODAY - timedelta(days=1), champion, "rev1")
+    history = monitor.recent(past, labels, TODAY)
 
     def build(day, folder="site"):
-        return site.build(tmp_path / folder, log, mae, drift_table, scales, day)
+        return site.build(tmp_path / folder, log, mae, drift_table, scales, history, day)
 
     health = build(TODAY)
     assert health["status"] == "ok" and health["model_version"] == champion.version
@@ -146,6 +148,7 @@ def test_page_shows_forecast_version_and_status(store_root, features, champion, 
     assert f"Model {champion.version}" in page and "<svg" in page and "Up to date" in page
     assert "lower is better" in page and "Max. temperature" in page and "Scales reporting" in page
     assert "Typical error" in page and 'class="band"' in page and "<details>" in page
+    assert "In the last 30 measured days" in page and page.count("<svg") == 2
     assert "$" not in page  # every template field is filled
     # strict JSON for every file, a missing drift value becomes null
     monitoring = json.loads((tmp_path / "site" / "monitoring.json").read_text())
@@ -162,7 +165,7 @@ def test_page_handles_missing_persistence_and_outliers(features, champion, tmp_p
     labels = pd.read_parquet(store_root / fs.LABELS_PATH)
     empty = monitor.live_mae(pd.DataFrame(), labels)
     drift_table = pd.DataFrame(columns=["name", "shift", "status"])
-    site.build(tmp_path, log, empty, drift_table, {"today": None}, TODAY)
+    site.build(tmp_path, log, empty, drift_table, {"today": None}, pd.DataFrame(), TODAY)
     page = (tmp_path / "index.html").read_text()
     assert "n/a" in page and "nan" not in page.lower().replace("nectar", "")
     assert site.ticks(-15.0, 0.0)[0] <= -15.0 and site.ticks(0.0, 0.0) == [0.0]
@@ -172,7 +175,15 @@ def test_page_without_any_forecast(store_root, tmp_path):
     labels = pd.read_parquet(store_root / fs.LABELS_PATH)
     empty = monitor.live_mae(pd.DataFrame(), labels)
     drift_table = pd.DataFrame(columns=["name", "shift", "status"])
-    health = site.build(tmp_path, pd.DataFrame(), empty, drift_table, {"today": None}, TODAY)
+    health = site.build(
+        tmp_path,
+        pd.DataFrame(),
+        empty,
+        drift_table,
+        {"today": None},
+        monitor.recent(pd.DataFrame(), labels, TODAY),
+        TODAY,
+    )
     assert health["status"] == "stale" and health["model_version"] is None
     assert "No forecast yet" in (tmp_path / "index.html").read_text()
 
@@ -184,6 +195,27 @@ def test_the_newest_forecast_of_a_day_wins_after_a_rollback(features, champion):
     again = first.assign(model_version="v0", predicted_at="2026-09-30T10:00:00+02:00")
     latest = site.latest_forecast(pd.concat([first, again]))
     assert len(latest) == 10 and set(latest["model_version"]) == {"v0"}
+
+
+def test_recent_days_take_the_same_morning_forecast_and_prefer_live():
+    d1, d2, d3 = date(2026, 6, 1), date(2026, 6, 2), date(2026, 6, 3)
+    log = pd.DataFrame(
+        {
+            "target_date": [d1, d1, d1, d2, d3],
+            "h": [1, 1, 2, 1, 1],
+            "source": ["backfill", "live", "live", "backfill", "backfill"],
+            "predicted_at": ["a", "b", "b", "a", "a"],
+            "prediction": [0.0, 1.0, 9.0, 2.0, 3.0],
+            "persistence": [0.0] * 5,
+            "climatology": [0.5] * 5,
+        }
+    )
+    labels = pd.DataFrame({"date": [d1, d2, d3], "label": [1.5, 2.5, 0.0], "is_final": [True, True, False]})
+    rows = monitor.recent(log, labels, today=date(2026, 6, 10), days=30)
+    assert list(rows["target_date"]) == [d1, d2]  # d3 is not measured yet
+    assert list(rows["prediction"]) == [1.0, 2.0] and list(rows["measured"]) == [1.5, 2.5]
+    assert len(monitor.recent(log, labels, today=date(2026, 6, 10), days=1)) == 1
+    assert monitor.recent(pd.DataFrame(), labels, date(2026, 6, 10)).empty
 
 
 def test_scale_count_today_and_four_weeks_ago():

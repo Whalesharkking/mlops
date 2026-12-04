@@ -107,6 +107,22 @@ def drift(features: pd.DataFrame, labels: pd.DataFrame, today: date, train_end: 
     return table
 
 
+def recent(log: pd.DataFrame, labels: pd.DataFrame, today: date, days: int = 30) -> pd.DataFrame:
+    """The last ``days`` measured days: the forecast made that morning (h = 1) and the measurement.
+
+    A live forecast wins over a backfilled one for the same day, then the newest prediction time.
+    """
+    columns = ["target_date", *PREDICTORS, "measured"]
+    if log.empty:
+        return pd.DataFrame(columns=columns)
+    final = final_labels(labels).rename(columns={"date": "target_date", EVAL_TARGET: "measured"})
+    same_day = log[log["h"] == 1].assign(live=lambda d: d["source"] == "live")
+    same_day = same_day.sort_values(["live", "predicted_at"]).drop_duplicates("target_date", keep="last")
+    rows = same_day.merge(final, on="target_date", how="inner")
+    rows = rows[rows["target_date"] < today].sort_values("target_date").tail(days)
+    return rows[columns].reset_index(drop=True)
+
+
 def scale_count(n_scales: pd.DataFrame | None, today: date) -> dict:
     """Scales reporting today and DRIFT_WINDOW_DAYS ago (MS3 E4, a monitoring signal, not a feature)."""
     if n_scales is None or n_scales.empty:
