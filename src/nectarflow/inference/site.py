@@ -7,15 +7,18 @@ version, feature time), predictions.json, monitoring.json and README.md (Space c
 
 import html
 import json
+import math
 import os
 import uuid
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from string import Template
 
 import pandas as pd
 
-from nectarflow.common.config import POLLING_END
+from nectarflow.common.config import DRIFT_WARNING, DRIFT_WATCH, DRIFT_WINDOW_DAYS, EVAL_TARGET, POLLING_END
+
+PAGE = Template(Path(__file__).with_name("page.html").read_text())
 
 SPACE_README = """---
 title: Nectar-Flow Forecast
@@ -31,26 +34,29 @@ Code: https://github.com/Whalesharkking/mlops.
 Hive data: HiveWatch (www.hivewatch.ch). Weather: Open-Meteo.com (CC BY 4.0).
 """
 
-PAGE = Template(Path(__file__).with_name("page.html").read_text())
-
+# name on the page, colour (colour-blind safe), dashed line
 SERIES = {
-    "prediction": ("Model", "#b86e00"),
-    "climatology": ("Climatology", "#2f6fc4"),
-    "persistence": ("Persistence", "#808080"),
+    "prediction": ("Model", "#c26a00", False),
+    "climatology": ("Climatology", "#2f6fc4", False),
+    "persistence": ("Persistence", "#6b6b6b", True),
 }
-MAE_HEADERS = {
-    "model_version": "model",
-    "n": "rows",
-    "prediction": "Model",
-    "persistence": "Persistence",
-    "climatology": "Climatology",
+INPUT_NAMES = {
+    "tmax": "Max. temperature",
+    "tmin": "Min. temperature",
+    "precip_sum": "Precipitation",
+    "shortwave_sum": "Solar radiation",
+    "wind_max": "Max. wind",
+    "label": "Weight change (target)",
 }
-DRIFT_HEADERS = {"name": "input", "shift": "shift in sd"}
-STATUS_TEXT = {
-    "ok": "Today's forecast",
-    "stale": "No forecast for today yet, this is the latest one",
-    "polling_ended": "Polling ended on 10.01.2027, this is the last forecast",
-}
+WEEKDAYS = ("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
+
+
+def day_text(d: date) -> str:
+    return f"{WEEKDAYS[d.weekday()]} {d:%d.%m.}"
+
+
+def time_text(stamp: str | None) -> str:
+    return datetime.fromisoformat(stamp).strftime("%d.%m.%Y, %H:%M") if stamp else "unknown"
 
 
 def latest_forecast(log: pd.DataFrame) -> pd.DataFrame:
@@ -71,6 +77,9 @@ def page_status(latest: pd.DataFrame, today: date) -> str:
 def health(latest: pd.DataFrame, status: str, today: date) -> dict:
     """Deployed version and feature time, checked by the smoke test after every deploy."""
     first = latest.iloc[0] if not latest.empty else {}
+    run_id = os.environ.get("GITHUB_RUN_ID")
+    # a re-run of the same workflow run must not pass the smoke test with the old page
+    deploy_id = f"{run_id}-{os.environ.get('GITHUB_RUN_ATTEMPT', '1')}" if run_id else uuid.uuid4().hex[:12]
     return {
         "status": status,
         "built_on": today.isoformat(),
@@ -80,82 +89,226 @@ def health(latest: pd.DataFrame, status: str, today: date) -> dict:
         "predicted_at": first.get("predicted_at"),
         "data_revision": first.get("data_revision"),
         "code_commit": os.environ.get("GITHUB_SHA", "local"),
-        "deploy_id": os.environ.get("GITHUB_RUN_ID") or uuid.uuid4().hex[:12],
+        "deploy_id": deploy_id,
     }
 
 
+def status_text(status: str, latest: pd.DataFrame, info: dict, today: date) -> str:
+    if latest.empty:
+        return "No forecast yet."
+    issued = latest["issue_date"].iloc[0]
+    if status == "ok":
+        return f"Up to date. Forecast made on {time_text(info['predicted_at'])}."
+    if status == "polling_ended":
+        ended = f"Data collection ended on {POLLING_END:%d.%m.%Y}."
+        return f"{ended} This is the last forecast, from {issued:%d.%m.%Y}."
+    return (
+        f"No forecast for today yet. The latest is from {issued:%d.%m.%Y}, {(today - issued).days} days old."
+    )
+
+
+def ticks(low: float, high: float) -> list[float]:
+    """Round axis values, about four to six of them."""
+    step = next(s for s in (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0) if (high - low) / s <= 6)
+    return [round(i * step, 2) for i in range(math.floor(low / step), math.ceil(high / step) + 1)]
+
+
 def chart(latest: pd.DataFrame) -> str:
-    """Line chart of the ten forecast days, model and both baselines."""
-    w, h, pad = 640, 240, 40
-    series = {k: latest[k].astype(float).to_numpy() for k in SERIES if latest[k].notna().any()}
-    values = [v for s in series.values() for v in s if v == v]
-    low, high = min([*values, 0.0]), max([*values, 0.0])
-    span = (high - low) or 1.0
-    low, high = low - 0.1 * span, high + 0.1 * span
-    days = [d.strftime("%d.%m.") for d in latest["target_date"]]
+    """Line chart of the ten forecast days, model and both baselines, in kg/day."""
+    w, h, left, right, top, bottom = 640, 260, 76, 28, 14, 34
+    series = {k: latest[k].astype(float).tolist() for k in SERIES if latest[k].notna().any()}
+    values = [v for s in series.values() for v in s if not math.isnan(v)] + [0.0]
+    grid = ticks(min(values), max(values))
+    low, high = grid[0], grid[-1]
+    days = list(latest["target_date"])
+    mid = top + (h - top - bottom) / 2
 
     def x(i: int) -> float:
-        return pad + i * (w - 2 * pad) / max(len(days) - 1, 1)
+        return left + i * (w - left - right) / max(len(days) - 1, 1)
 
     def y(v: float) -> float:
-        return h - pad + (v - low) / (high - low) * (2 * pad - h)
+        return top + (high - v) / ((high - low) or 1) * (h - top - bottom)
 
-    parts = [f'<line x1="{pad}" x2="{w - pad}" y1="{y(0):.1f}" y2="{y(0):.1f}" class="zero"/>']
+    parts = [
+        f'<text x="14" y="{mid:.0f}" class="tick axis" transform="rotate(-90 14 {mid:.0f})">kg/day</text>'
+    ]
+    for v in grid:
+        line = "zero" if v == 0 else "grid"
+        parts.append(f'<line x1="{left}" x2="{w - right}" y1="{y(v):.1f}" y2="{y(v):.1f}" class="{line}"/>')
+        parts.append(f'<text x="{left - 6}" y="{y(v) + 4:.1f}" class="tick end">{v:+.2f}</text>')
     for i, d in enumerate(days):
-        parts.append(f'<text x="{x(i):.1f}" y="{h - pad + 18}" class="tick">{d}</text>')
-    for v in (low, 0.0, high):
-        parts.append(f'<text x="{pad - 6}" y="{y(v) + 4:.1f}" class="tick end">{v:+.2f}</text>')
+        odd = " odd" if i % 2 else ""
+        parts.append(f'<text x="{x(i):.1f}" y="{h - 12}" class="tick{odd}">{d:%d.%m.}</text>')
     for key, vals in series.items():
-        pts = " ".join(f"{x(i):.1f},{y(v):.1f}" for i, v in enumerate(vals) if v == v)
-        width = 3 if key == "prediction" else 1.5
-        parts.append(
-            f'<polyline points="{pts}" fill="none" stroke="{SERIES[key][1]}" stroke-width="{width}"/>'
-        )
-    legend = " ".join(
-        f'<span><i style="background:{color}"></i>{name}</span>'
-        for k, (name, color) in SERIES.items()
-        if k in series
+        _, color, dashed = SERIES[key]
+        pts = " ".join(f"{x(i):.1f},{y(v):.1f}" for i, v in enumerate(vals) if not math.isnan(v))
+        style = ' stroke-dasharray="6 4"' if dashed else ""
+        width = 3 if key == "prediction" else 2
+        parts.append(f'<polyline points="{pts}" fill="none" stroke="{color}" stroke-width="{width}"{style}/>')
+    for i, v in enumerate(series.get("prediction", [])):
+        parts.append(f'<circle cx="{x(i):.1f}" cy="{y(v):.1f}" r="3.5" fill="{SERIES["prediction"][1]}"/>')
+
+    model = latest["prediction"].astype(float)
+    desc = (
+        f"Model forecast from {model.min():+.2f} to {model.max():+.2f} kg per day between "
+        f"{days[0]:%d.%m.} and {days[-1]:%d.%m.}, shown with climatology and persistence."
     )
-    svg = f'<svg viewBox="0 0 {w} {h}" role="img" aria-label="Forecast chart">{"".join(parts)}</svg>'
+    svg = (
+        f'<svg viewBox="0 0 {w} {h}" role="img" aria-labelledby="ct cd">'
+        f'<title id="ct">Forecast of the next ten days</title><desc id="cd">{html.escape(desc)}</desc>'
+        f"{''.join(parts)}</svg>"
+    )
+    legend = " ".join(
+        f'<span><i class="{"dash" if dashed else ""}" style="border-color:{color}"></i>{name}</span>'
+        for key, (name, color, dashed) in SERIES.items()
+        if key in series
+    )
     return f'<div class="legend">{legend}</div>{svg}'
 
 
-def _table(df: pd.DataFrame) -> str:
-    return df.to_html(index=False, border=0, float_format=lambda v: f"{v:.3f}", na_rep="", classes="t")
-
-
-def render(latest: pd.DataFrame, mae: pd.DataFrame, drift_table: pd.DataFrame, info: dict) -> str:
-    if latest.empty:
-        forecast = "<p>No forecast yet.</p>"
-    else:
-        rows = latest[["target_date", "h", *SERIES]].rename(
-            columns={"target_date": "day", **{k: v[0] for k, v in SERIES.items()}}
-        )
-        note = "<p class='note'>The label of two days ago was missing, so the momentum inputs are empty.</p>"
-        forecast = chart(latest) + (note if latest["momentum_missing"].any() else "") + _table(rows)
-    text = {k: html.escape(str(info[k])) for k in ("status", "feature_time", "predicted_at", "model_version")}
-    return PAGE.substitute(
-        text,
-        status_text=html.escape(STATUS_TEXT[info["status"]]),
-        data_revision=html.escape(str(info["data_revision"])[:7]),
-        code_commit=html.escape(str(info["code_commit"])[:7]),
-        forecast=forecast,
-        live_error=_table(mae.rename(columns=MAE_HEADERS)) if not mae.empty else "<p>No final day yet.</p>",
-        drift=_table(drift_table.rename(columns=DRIFT_HEADERS)),
+def headline(latest: pd.DataFrame) -> str:
+    model = latest["prediction"].astype(float)
+    below = int((model < 0).sum())
+    trend = "lose weight" if below > len(model) / 2 else "gain weight"
+    return (
+        f"Expected change between {model.min():+.2f} and {model.max():+.2f} kg per day. The colonies are "
+        f"likely to {trend}, the forecast is below zero on {below} of {len(model)} days."
     )
 
 
+def forecast_table(latest: pd.DataFrame) -> str:
+    rows = []
+    for r in latest.itertuples():
+        mark = " (today)" if r.h == 1 else ""
+        cells = "".join(f"<td>{getattr(r, k):+.2f}</td>" for k in SERIES)
+        rows.append(f"<tr><td>{day_text(r.target_date)}{mark}</td>{cells}</tr>")
+    head = "".join(f"<th>{name}</th>" for name, _, _ in SERIES.values())
+    return (
+        '<table class="t"><caption>Forecast in kg per day</caption>'
+        f"<thead><tr><th>Day</th>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table>"
+    )
+
+
+def persistence_day(latest: pd.DataFrame, labels: pd.DataFrame) -> str:
+    """The last final day before the issue date, the day persistence repeats."""
+    issued = latest["issue_date"].iloc[0]
+    final = labels[labels["is_final"] & labels[EVAL_TARGET].notna()]
+    days = pd.to_datetime(final["date"]).dt.date
+    days = days[days < issued]
+    return f" (here {days.max():%d.%m.})" if not days.empty else ""
+
+
+def live_error(mae: pd.DataFrame) -> str:
+    if mae.empty:
+        return "<p>No day with a forecast is final yet.</p>"
+    names = {"prediction": "Model", "climatology": "Climatology", "persistence": "Persistence"}
+    cols = list(mae.itertuples())
+    head = "".join(
+        f"<th>{html.escape(r.model_version)}, {html.escape(r.source)}<br><small>{r.n} forecasts</small></th>"
+        for r in cols
+    )
+    body = "".join(
+        f"<tr><td>{label}</td>" + "".join(f"<td>{getattr(r, key):.3f}</td>" for r in cols) + "</tr>"
+        for key, label in names.items()
+    )
+    best = max(cols, key=lambda r: r.n)  # key sentence for the column with the most forecasts
+    base_key = min(("climatology", "persistence"), key=lambda k: getattr(best, k))
+    base = getattr(best, base_key)
+    gain = (1 - best.prediction / base) * 100
+    sentence = (
+        f"<p><strong>Over {best.n} {html.escape(best.source)} forecasts the model is off by "
+        f"{best.prediction:.3f} kg per day on average, {abs(gain):.0f} % {'less' if gain >= 0 else 'more'} "
+        f"than the better baseline ({names[base_key].lower()}, {base:.3f}).</strong></p>"
+    )
+    table = (
+        '<table class="t"><caption>Mean absolute error in kg per day, lower is better</caption>'
+        f"<thead><tr><th>Predictor</th>{head}</tr></thead><tbody>{body}</tbody></table>"
+    )
+    return sentence + table
+
+
+def drift_section(drift_table: pd.DataFrame, scales: dict) -> str:
+    rows = []
+    for r in drift_table.itertuples():
+        value = "" if pd.isna(r.shift) else f"{r.shift:+.2f}"
+        badge = f'<span class="badge {r.status.replace(" ", "-")}">{html.escape(r.status)}</span>'
+        name = INPUT_NAMES.get(r.name, html.escape(r.name))
+        rows.append(f"<tr><td>{name}</td><td>{value}</td><td>{badge}</td></tr>")
+    table = (
+        f'<table class="t"><caption>Shift of the last {DRIFT_WINDOW_DAYS} days, in standard deviations'
+        "</caption>"
+        f"<thead><tr><th>Input</th><th>Shift</th><th>Status</th></tr></thead><tbody>{''.join(rows)}</tbody></table>"
+    )
+    if scales.get("today") is not None:
+        before = scales.get("before")
+        ago = f", {DRIFT_WINDOW_DAYS} days ago {before}" if before is not None else ""
+        table += f"<p class='meta'>Scales reporting in the region today: {scales['today']}{ago}.</p>"
+    return table
+
+
+def render(
+    latest: pd.DataFrame,
+    labels: pd.DataFrame,
+    mae: pd.DataFrame,
+    drift_table: pd.DataFrame,
+    scales: dict,
+    info: dict,
+    today: date,
+) -> str:
+    if latest.empty:
+        summary, forecast, repeated = "", "<p>No forecast yet.</p>", ""
+    else:
+        note = (
+            "<p class='note'>The measurement of two days ago is missing, "
+            "so this forecast is less certain.</p>"
+            if latest["momentum_missing"].any()
+            else ""
+        )
+        summary = f"<p class='lead'>{headline(latest)}</p>"
+        forecast = note + chart(latest) + forecast_table(latest)
+        repeated = persistence_day(latest, labels)
+    text = {k: html.escape(str(v)) if v is not None else "unknown" for k, v in info.items()}
+    return PAGE.substitute(
+        status=text["status"],
+        status_text=html.escape(status_text(info["status"], latest, info, today)),
+        model_version=text["model_version"],
+        summary=summary,
+        forecast=forecast,
+        persistence_day=repeated,
+        live_error=live_error(mae),
+        watch=f"{DRIFT_WATCH:g}",
+        warning=f"{DRIFT_WARNING:g}",
+        drift=drift_section(drift_table, scales),
+        model_commit=text["model_git_commit"][:7],
+        data_revision=text["data_revision"][:7],
+        code_commit=text["code_commit"][:7],
+        deploy_id=text["deploy_id"],
+    )
+
+
+def _records(df: pd.DataFrame) -> list[dict]:
+    """Strict JSON records: dates as ISO text, NaN as null."""
+    dates = {c: str for c in ("issue_date", "target_date") if c in df}
+    return json.loads(df.astype(dates).to_json(orient="records"))
+
+
 def build(
-    site_dir: Path, log: pd.DataFrame, mae: pd.DataFrame, drift_table: pd.DataFrame, today: date
+    site_dir: Path,
+    log: pd.DataFrame,
+    labels: pd.DataFrame,
+    mae: pd.DataFrame,
+    drift_table: pd.DataFrame,
+    scales: dict,
+    today: date,
 ) -> dict:
     """Write the page folder. Returns the health document."""
     latest = latest_forecast(log)
     info = health(latest, page_status(latest, today), today)
     site_dir.mkdir(parents=True, exist_ok=True)
-    (site_dir / "index.html").write_text(render(latest, mae, drift_table, info))
+    (site_dir / "index.html").write_text(render(latest, labels, mae, drift_table, scales, info, today))
     (site_dir / "health.json").write_text(json.dumps(info, indent=2, default=str))
-    (site_dir / "predictions.json").write_text(latest.to_json(orient="records", date_format="iso", indent=2))
-    monitoring = {"live_mae": mae.to_dict(orient="records"), "drift": drift_table.to_dict(orient="records")}
-    (site_dir / "monitoring.json").write_text(json.dumps(monitoring, indent=2, default=str))
+    (site_dir / "predictions.json").write_text(json.dumps(_records(latest), indent=2))
+    monitoring = {"live_mae": _records(mae), "drift": _records(drift_table), "n_scales": scales}
+    (site_dir / "monitoring.json").write_text(json.dumps(monitoring, indent=2, allow_nan=False))
     (site_dir / "README.md").write_text(SPACE_README)
     return info

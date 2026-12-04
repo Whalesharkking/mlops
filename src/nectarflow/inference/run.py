@@ -31,7 +31,7 @@ from nectarflow.training.registry import MlflowRegistry, RegisteredModel, connec
 
 log = logging.getLogger("nectarflow.inference")
 
-PATTERNS = ["features/*.parquet", fs.LABELS_PATH, "predictions/*.parquet"]
+PATTERNS = ["features/*.parquet", fs.LABELS_PATH, fs.N_SCALES_PATH, "predictions/*.parquet"]
 
 
 def daily(
@@ -62,8 +62,10 @@ def daily(
     labels = pd.read_parquet(root / fs.LABELS_PATH)
     mae = monitor.live_mae(log_rows, labels)
     drift_table = monitor.drift(features, labels, today, date.fromisoformat(champion.meta["train_end"]))
-    store.write(monitor.monitoring_path(today), monitor.snapshot(today, mae, drift_table))
-    health = site.build(site_dir, log_rows, mae, drift_table, today)
+    n_scales_path = root / fs.N_SCALES_PATH
+    scales = monitor.scale_count(pd.read_parquet(n_scales_path) if n_scales_path.exists() else None, today)
+    store.write(monitor.monitoring_path(today), monitor.snapshot(today, mae, drift_table, scales))
+    health = site.build(site_dir, log_rows, labels, mae, drift_table, scales, today)
     store.push(f"inference {today}: model {champion.version}, status {health['status']}")
     return health, mae, drift_table
 
@@ -137,6 +139,11 @@ def main(argv: list[str] | None = None) -> int:
             rows = predict.backfill(
                 predict.load_features(root), today - timedelta(days=1), champion, revision
             )
+            if rows.empty:
+                log.info(
+                    "no issue dates after the training data of %s, nothing to backfill", champion.version
+                )
+                return 0
             store.write(predict.backfill_path(champion.version), rows)
             store.push(f"prediction backfill: model {champion.version}, {len(rows)} rows")
             log.info("backfilled %d forecasts with model %s", len(rows), champion.version)

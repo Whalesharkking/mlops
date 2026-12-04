@@ -14,6 +14,7 @@ import pandas as pd
 from nectarflow.common.config import HORIZONS, TZ
 from nectarflow.training.evaluate import baseline_predictions
 from nectarflow.training.registry import MODEL_FILE, RegisteredModel
+from nectarflow.training.train import predict as model_predict
 
 # Plausible ranges of the weather inputs. A value outside means a broken source.
 INPUT_RANGES = {
@@ -71,7 +72,7 @@ def predict_rows(
     columns = champion.meta["feature_columns"]
     booster = lgb.Booster(model_file=str(champion.path / MODEL_FILE))
     out = rows[["issue_date", "target_date", "h"]].reset_index(drop=True)
-    out["prediction"] = booster.predict(rows[columns], num_threads=2)
+    out["prediction"] = model_predict(booster, rows, columns)  # the same call as in training
     for name, values in baseline_predictions(rows).items():
         out[name] = values
     # Momentum is empty when the label of t0 - 2 was missing. LightGBM handles it, the page says so.
@@ -101,6 +102,8 @@ def backfill(
     """Predictions for every past issue date after the champion's training data (out of sample)."""
     train_end = date.fromisoformat(champion.meta["train_end"])
     rows = features[(features["issue_date"] > train_end) & (features["issue_date"] <= last)]
+    if rows.empty:
+        return pd.DataFrame()
     return predict_rows(rows, champion, data_revision, source="backfill")
 
 

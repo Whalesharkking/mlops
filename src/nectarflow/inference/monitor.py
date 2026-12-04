@@ -107,9 +107,25 @@ def drift(features: pd.DataFrame, labels: pd.DataFrame, today: date, train_end: 
     return table
 
 
-def snapshot(day: date, mae: pd.DataFrame, drift_table: pd.DataFrame) -> pd.DataFrame:
+def scale_count(n_scales: pd.DataFrame | None, today: date) -> dict:
+    """Scales reporting today and DRIFT_WINDOW_DAYS ago (MS3 E4, a monitoring signal, not a feature)."""
+    if n_scales is None or n_scales.empty:
+        return {"today": None, "before": None}
+    counts = n_scales.dropna(subset=["n_scales"]).assign(day=lambda d: pd.to_datetime(d["poll_date"]).dt.date)
+    counts = counts[counts["day"] <= today].sort_values("day")
+
+    def at(day: date) -> int | None:
+        known = counts[counts["day"] <= day]
+        return None if known.empty else int(known["n_scales"].iloc[-1])
+
+    return {"today": at(today), "before": at(today - timedelta(days=DRIFT_WINDOW_DAYS))}
+
+
+def snapshot(day: date, mae: pd.DataFrame, drift_table: pd.DataFrame, scales: dict) -> pd.DataFrame:
     """One long table per day (metric, key, value), kept as a time series in the store."""
     rows = [("drift_shift", r.name, r.shift) for r in drift_table.itertuples()]
+    if scales["today"] is not None:
+        rows.append(("n_scales", "region", float(scales["today"])))
     for r in mae.itertuples():
         key = f"{r.model_version}/{r.source}"
         rows += [(f"mae_{name}", key, float(getattr(r, name))) for name in PREDICTORS]

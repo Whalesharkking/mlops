@@ -47,7 +47,7 @@ def smoke_test(url: str, expected: dict, http=requests, timeout_s: int = SMOKE_T
             resp = http.get(f"{url}/health.json", params={"t": expected["deploy_id"]}, timeout=30)
             if resp.ok:
                 seen = resp.json()
-                if all(seen.get(k) == v for k, v in expected.items()):
+                if isinstance(seen, dict) and all(seen.get(k) == v for k, v in expected.items()):
                     return seen
         except (requests.RequestException, ValueError) as err:
             seen = str(err)

@@ -5,42 +5,75 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Nectar-Flow Forecast</title>
 <style>
-body { font: 15px/1.5 system-ui, sans-serif; max-width: 760px; margin: 0 auto; padding: 16px; color: #1d1d1d; background: #fff; }
-h1 { font-size: 1.5em; margin: .2em 0; }
-h2 { font-size: 1.1em; margin-top: 1.6em; }
-.status { display: inline-block; padding: 2px 8px; border-radius: 4px; font-weight: 600; }
-.ok { background: #dff3e3; color: #1a6b30; }
-.stale, .polling_ended { background: #fdf0d5; color: #7a5200; }
-.meta { color: #555; font-size: .9em; }
-.note { color: #7a5200; }
-svg { width: 100%; height: auto; }
-.tick { font-size: 11px; fill: #666; text-anchor: middle; }
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 760px; margin: 0 auto; padding: 16px; color: #1d1d1d; background: #fff; }
+h1 { font-size: 1.6em; margin: .2em 0 .1em; }
+h2 { font-size: 1.15em; margin: 1.8em 0 .4em; }
+.lead { font-size: 1.1em; }
+.status { display: inline-block; padding: 3px 10px; border-radius: 4px; font-weight: 600; }
+.ok { background: #dff3e3; color: #145a28; }
+.stale, .polling_ended { background: #fdf0d5; color: #6b4700; }
+.meta, small, caption { color: #555; font-size: .875rem; }
+.note { color: #6b4700; }
+caption { text-align: left; padding: 6px 0; }
+svg { width: 100%; height: auto; display: block; }
+.tick { font-size: 12px; fill: #555; text-anchor: middle; }
 .end { text-anchor: end; }
-.zero { stroke: #bbb; stroke-dasharray: 4 3; }
-.legend span { margin-right: 14px; font-size: .9em; }
-.legend i { display: inline-block; width: 12px; height: 3px; margin-right: 5px; vertical-align: middle; }
-.t { border-collapse: collapse; width: 100%; font-size: .9em; }
-.t th, .t td { padding: 3px 8px; text-align: right; border-bottom: 1px solid #eee; }
+.grid { stroke: #eee; }
+.zero { stroke: #999; stroke-dasharray: 4 3; }
+.legend { font-size: .9em; margin: .6em 0 0; }
+.legend span { margin-right: 16px; white-space: nowrap; }
+.legend i { display: inline-block; width: 18px; border-top: 3px solid; margin-right: 6px; vertical-align: middle; }
+.legend i.dash { border-top-style: dashed; }
+dl { margin: .4em 0; font-size: .9em; }
+dt { font-weight: 600; float: left; margin-right: .4em; }
+dd { margin: 0 0 .2em; }
+.t { border-collapse: collapse; width: 100%; font-size: .9em; margin-top: .6em; }
+.t th, .t td { padding: 4px 8px; text-align: right; border-bottom: 1px solid #e6e6e6; }
+.t th:first-child, .t td:first-child { text-align: left; }
+.t th { font-weight: 600; vertical-align: bottom; }
+.badge { padding: 1px 7px; border-radius: 3px; font-size: .85em; }
+.watch { background: #fdf0d5; color: #6b4700; }
+.warning { background: #fbe0de; color: #8a1c12; }
+.no-data { background: #eee; color: #555; }
 .wrap { overflow-x: auto; }
+footer { margin-top: 2.4em; border-top: 1px solid #e6e6e6; padding-top: .8em; }
+@media (max-width: 520px) {
+  body { font-size: 15px; padding: 12px; }
+  .tick { font-size: 22px; }
+  .odd, .axis { display: none; }
+}
 </style>
 </head>
 <body>
 <h1>Nectar-Flow Forecast</h1>
-<p>Net weight change of the hives in the HiveWatch region Nordalpen in kg per day, for today and the next
-nine days. Above zero the colonies bring in more nectar than they use.</p>
-<p><span class="status $status">$status_text</span></p>
-<p class="meta">Issue date $feature_time · predicted at $predicted_at · model $model_version
-· data revision $data_revision · code $code_commit</p>
+<p>How much the beehives in the HiveWatch region Nordalpen (Central Switzerland) gain or lose in weight per day,
+for today and the next nine days. Above zero the colonies bring in more nectar than they use.</p>
+<p><span class="status $status">$status_text</span> Model $model_version.</p>
+
+<h2>Next ten days</h2>
+$summary
 <div class="wrap">$forecast</div>
-<h2>Live error</h2>
-<p class="meta">MAE in kg/day on forecasts whose day is measured and final, two days after the day.
-Rows marked "backfill" are forecasts of the first champion for 2026, made before the system went live.</p>
+<dl>
+<dt>Model</dt><dd>the current champion, a LightGBM model on the weather forecast and the last measured days.</dd>
+<dt>Climatology</dt><dd>the median change of the same date in 2019 to 2023.</dd>
+<dt>Persistence</dt><dd>the last measured day$persistence_day, repeated for every day. A day counts as measured two days later.</dd>
+</dl>
+
+<h2>How good is the model?</h2>
 <div class="wrap">$live_error</div>
-<h2>Drift</h2>
-<p class="meta">Mean of the last 28 days against the same days in the training years, in standard deviations.
-Above 1 is a warning to look at, the weather of this year is unusual. It does not stop anything.</p>
+<p class="meta">Live rows are forecasts made on the day. Backfill rows were made afterwards for past days the model
+did not see in training. Errors are larger in spring and summer, when the colonies gain and lose more weight.</p>
+
+<h2>Is the weather unusual?</h2>
+<p class="meta">The average of the last 28 days against the same days in the training years, in standard deviations.
+Watch above $watch, warning above $warning, in either direction. It is a reason to look, it does not stop anything.</p>
 <div class="wrap">$drift</div>
-<p class="meta">Hive data: HiveWatch (www.hivewatch.ch). Weather: Open-Meteo.com (CC BY 4.0), ECMWF IFS.
-Code and documentation: <a href="https://github.com/Whalesharkking/mlops">github.com/Whalesharkking/mlops</a>.</p>
+
+<footer class="meta">
+<p>Model $model_version (code $model_commit) · data revision $data_revision · page code $code_commit · deploy $deploy_id ·
+<a href="health.json">health.json</a> · <a href="predictions.json">predictions.json</a> · <a href="monitoring.json">monitoring.json</a></p>
+<p>Hive data: HiveWatch (www.hivewatch.ch). Weather: Open-Meteo.com (CC BY 4.0), ECMWF IFS.
+Code and documentation: <a href="https://github.com/Whalesharkking/mlops">github.com/Whalesharkking/mlops</a> (HSLU MLOps HS26).</p>
+</footer>
 </body>
 </html>

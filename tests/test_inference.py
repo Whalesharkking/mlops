@@ -76,6 +76,7 @@ def test_input_checks(features, champion):
 
 
 def test_backfill_is_out_of_sample(features, champion):
+    assert predict.backfill(features, date(2025, 12, 31), champion, "rev1").empty  # nothing after train_end
     rows = predict.backfill(features, TODAY - timedelta(days=1), champion, "rev1")
     assert rows["issue_date"].min() > date.fromisoformat(champion.meta["train_end"])
     assert rows["issue_date"].max() == TODAY - timedelta(days=1) and set(rows["source"]) == {"backfill"}
@@ -126,21 +127,61 @@ def test_drift_warns_on_a_shift_in_the_current_window(store_root, features):
 # --- page, daily run, end of polling ---------------------------------------------------
 
 
-def test_page_shows_forecast_version_and_status(features, champion, tmp_path):
+def test_page_shows_forecast_version_and_status(store_root, features, champion, tmp_path):
     log = predict.predict_issue(features, TODAY, champion, "rev1")
-    empty_mae = monitor.live_mae(pd.DataFrame(), pd.DataFrame(columns=["date", "label", "is_final"]))
-    drift_table = pd.DataFrame({"name": ["tmax"], "shift": [0.2], "status": ["stable"]})
-    health = site.build(tmp_path, log, empty_mae, drift_table, TODAY)
+    labels = pd.read_parquet(store_root / fs.LABELS_PATH)
+    mae = monitor.live_mae(log.assign(target_date=log["target_date"] - timedelta(days=30)), labels)
+    drift_table = pd.DataFrame(
+        {"name": ["tmax", "label"], "shift": [0.7, np.nan], "status": ["watch", "no data"]}
+    )
+    scales = {"today": 364, "before": 360}
+
+    def build(day, folder="site"):
+        return site.build(tmp_path / folder, log, labels, mae, drift_table, scales, day)
+
+    health = build(TODAY)
     assert health["status"] == "ok" and health["model_version"] == champion.version
     assert health["feature_time"] == str(TODAY) and health["data_revision"] == "rev1"
-    page = (tmp_path / "index.html").read_text()
-    assert f"model {champion.version}" in page and "<svg" in page and "HiveWatch" in page
-    assert json.loads((tmp_path / "health.json").read_text())["deploy_id"]
-    assert site.build(tmp_path, log, empty_mae, drift_table, TODAY + timedelta(days=1))["status"] == "stale"
-    assert (
-        site.build(tmp_path, log, empty_mae, drift_table, POLLING_END + timedelta(days=1))["status"]
-        == "polling_ended"
+    page = (tmp_path / "site" / "index.html").read_text()
+    assert f"Model {champion.version}" in page and "<svg" in page and "Up to date" in page
+    assert "lower is better" in page and "Max. temperature" in page and "Scales reporting" in page
+    assert "$" not in page.replace("$watch", "")  # every template field is filled
+    # strict JSON for every file, a missing drift value becomes null
+    monitoring = json.loads((tmp_path / "site" / "monitoring.json").read_text())
+    assert monitoring["drift"][1]["shift"] is None and monitoring["n_scales"]["today"] == 364
+    assert json.loads((tmp_path / "site" / "predictions.json").read_text())[0]["issue_date"] == str(TODAY)
+    stale = build(TODAY + timedelta(days=2), "stale")
+    assert stale["status"] == "stale" and "2 days old" in (tmp_path / "stale" / "index.html").read_text()
+    assert build(POLLING_END + timedelta(days=1), "end")["status"] == "polling_ended"
+
+
+def test_page_without_any_forecast(store_root, tmp_path):
+    labels = pd.read_parquet(store_root / fs.LABELS_PATH)
+    empty = monitor.live_mae(pd.DataFrame(), labels)
+    drift_table = pd.DataFrame(columns=["name", "shift", "status"])
+    health = site.build(tmp_path, pd.DataFrame(), labels, empty, drift_table, {"today": None}, TODAY)
+    assert health["status"] == "stale" and health["model_version"] is None
+    assert "No forecast yet" in (tmp_path / "index.html").read_text()
+
+
+def test_the_newest_forecast_of_a_day_wins_after_a_rollback(features, champion):
+    first = predict.predict_issue(features, TODAY, champion, "rev1").assign(
+        predicted_at="2026-09-30T09:00:00+02:00"
     )
+    again = first.assign(model_version="v0", predicted_at="2026-09-30T10:00:00+02:00")
+    latest = site.latest_forecast(pd.concat([first, again]))
+    assert len(latest) == 10 and set(latest["model_version"]) == {"v0"}
+
+
+def test_scale_count_today_and_four_weeks_ago():
+    counts = pd.DataFrame(
+        {
+            "poll_date": [date(2026, 11, 1), date(2026, 11, 20), date(2026, 12, 1)],
+            "n_scales": [360, None, 364],
+        }
+    )
+    assert monitor.scale_count(counts, date(2026, 12, 2)) == {"today": 364, "before": 360}
+    assert monitor.scale_count(None, date(2026, 12, 2)) == {"today": None, "before": None}
 
 
 def test_daily_run_writes_forecast_monitoring_and_page(store_root, champion, tmp_path):
