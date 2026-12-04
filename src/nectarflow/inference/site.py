@@ -346,8 +346,7 @@ def drift_section(drift_table: pd.DataFrame) -> str:
         name = INPUT_NAMES.get(r.name, html.escape(r.name))
         rows.append(f"<tr><td>{name}</td><td>{value}</td><td>{badge}</td></tr>")
     return (
-        f'<table class="t"><caption>Shift of the last {DRIFT_WINDOW_DAYS} days, in standard deviations'
-        "</caption><thead><tr><th>Input</th><th>Shift</th><th>Status</th></tr></thead>"
+        '<table class="t"><thead><tr><th>Input</th><th>Shift</th><th>Status</th></tr></thead>'
         f"<tbody>{''.join(rows)}</tbody></table>"
     )
 
