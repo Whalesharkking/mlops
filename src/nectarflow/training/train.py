@@ -53,6 +53,7 @@ from nectarflow.training.registry import (
     MlflowRegistry,
     RegisteredModel,
     Registry,
+    connect,
 )
 
 log = logging.getLogger("nectarflow.training")
@@ -452,8 +453,8 @@ def main(argv: list[str] | None = None) -> int:
         log.error("HF_DATASET_REPO is not set")
         return 1
     tracked = args.mode != "ablation"
-    if tracked and not args.offline and not os.environ.get("MLFLOW_TRACKING_URI"):
-        # without this check MLflow would quietly log into a local folder of the CI runner
+    # without this check MLflow would quietly log into a local folder of the CI runner
+    if tracked and not connect(args.offline, settings.data_dir):
         log.error("MLFLOW_TRACKING_URI is not set (use --offline for a local run)")
         return 1
 
@@ -469,12 +470,6 @@ def main(argv: list[str] | None = None) -> int:
         print(run_ablation(frame, root, ModelConfig.load(args.params)).round(3).to_string())
         return 0
 
-    if args.offline:
-        # The file store is in maintenance mode in MLflow 3, it is enough for a local run.
-        os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
-        local = (settings.data_dir / "mlruns").resolve().as_uri()
-        mlflow.set_tracking_uri(local)
-        mlflow.set_registry_uri(local)  # never split from tracking by a stray MLFLOW_REGISTRY_URI
     mlflow.set_experiment(MLFLOW_EXPERIMENT)
     with (
         mlflow.start_run(

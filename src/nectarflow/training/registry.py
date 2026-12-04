@@ -1,5 +1,9 @@
 """Model registry: every trained model is registered, only the gate moves the champion alias.
 
+    python -m nectarflow.training.registry champion              # show the champion
+    python -m nectarflow.training.registry set-champion v3       # rollback: move the alias by hand
+    ... --offline                                                # local MLflow store in DATA_DIR
+
 ``MlflowRegistry`` is the real registry (MLflow Model Registry on DagsHub, registered model
 REGISTRY_COLLECTION, alias CHAMPION_ALIAS). ``LocalRegistry`` keeps the same contract in a
 plain folder, it is a test double for the gate tests only. A model is a folder with
@@ -8,6 +12,7 @@ training period, data revision, Git commit, scores).
 """
 
 import json
+import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,6 +41,8 @@ class Registry(Protocol):
 
     def register(self, model_dir: Path, promote: bool) -> str: ...
 
+    def set_champion(self, version: str) -> None: ...
+
 
 class LocalRegistry:
     """``<root>/v<N>/`` per model and ``<root>/champion`` holding the champion's version."""
@@ -49,6 +56,11 @@ class LocalRegistry:
             return None
         version = pointer.read_text().strip()
         return read_model_dir(self.root / version, version)
+
+    def set_champion(self, version: str) -> None:
+        if not (self.root / version / META_FILE).exists():
+            raise ValueError(f"no registered model {version} in {self.root}")
+        (self.root / CHAMPION_ALIAS).write_text(version)
 
     def register(self, model_dir: Path, promote: bool) -> str:
         self.root.mkdir(parents=True, exist_ok=True)
@@ -98,6 +110,14 @@ class MlflowRegistry:
         )
         return read_model_dir(path, f"v{version.version}")
 
+    def set_champion(self, version: str) -> None:
+        """Move the alias by hand (rollback). Fails if the version is not registered."""
+        number = version.removeprefix("v")
+        if not number.isdigit():
+            raise ValueError(f"version must look like v3, got {version!r}")
+        self.client.get_model_version(self.name, number)  # raises if it does not exist
+        self.client.set_registered_model_alias(self.name, CHAMPION_ALIAS, number)
+
     def register(self, model_dir: Path, promote: bool) -> str:
         import mlflow
         from mlflow.exceptions import MlflowException
@@ -127,3 +147,53 @@ class MlflowRegistry:
         if promote:
             self.client.set_registered_model_alias(self.name, CHAMPION_ALIAS, version.version)
         return f"v{version.version}"
+
+
+def use_local_store(data_dir: Path) -> None:
+    """Tracking and registry in a local MLflow file store, for runs without a server."""
+    import mlflow
+
+    # The file store is in maintenance mode in MLflow 3, it is enough for a local run.
+    os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
+    local = (data_dir / "mlruns").resolve().as_uri()
+    mlflow.set_tracking_uri(local)
+    mlflow.set_registry_uri(local)  # never split from tracking by a stray MLFLOW_REGISTRY_URI
+
+
+def connect(offline: bool, data_dir: Path) -> bool:
+    """Use the local store for --offline, else require a server. False if none is configured."""
+    if offline:
+        use_local_store(data_dir)
+        return True
+    return bool(os.environ.get("MLFLOW_TRACKING_URI"))
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    import sys
+    import tempfile
+
+    from nectarflow.common.config import Settings
+
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("command", choices=["champion", "set-champion"])
+    p.add_argument("version", nargs="?", help="set-champion: version to promote, e.g. v3")
+    p.add_argument("--offline", action="store_true", help="local MLflow store in DATA_DIR/mlruns")
+    args = p.parse_args(argv)
+    if args.command == "set-champion" and not args.version:
+        print("set-champion needs a version, e.g. v3", file=sys.stderr)
+        return 2
+    if not connect(args.offline, Settings.from_env().data_dir):
+        print("MLFLOW_TRACKING_URI is not set (use --offline for the local store)", file=sys.stderr)
+        return 1
+    with tempfile.TemporaryDirectory() as tmp:
+        registry = MlflowRegistry(Path(tmp))
+        if args.command == "set-champion":
+            registry.set_champion(args.version)
+        champion = registry.champion()
+        print(f"champion: {champion.version if champion else 'none'}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
