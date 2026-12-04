@@ -64,7 +64,7 @@ flowchart LR
 - **Source.** The public scale map on [bienen.ch](https://bienen.ch/imkerei/zucht/waagvoelker/), operated by BienenSchweiz with HiveWatch.
 - **Endpoint.** `GET https://app.hivewatch.net/region/11/averages?sensorType=ext_weight&startdate=<epoch ms>&enddate=<epoch ms>`. It needs no login and returns hourly, intervention-filtered weight for region 11 ("Nordalpen").
 - **Permission.** I asked HiveWatch and BienenSchweiz in writing on 15.10.2026. **HiveWatch granted permission on 19.10.2026** for this non-commercial project. The terms are listed below.
-  - Daily polling of the regional averages and a download of the history from 2019 are allowed for the duration of the project (until 10.01.2027). After that, the polling stops.
+  - Daily polling of the regional averages and a download of the history from 2019 are allowed for the duration of the project and its grading (until 12.02.2027, extended from 10.01.2027). After that, the polling stops.
   - Derived regional daily values may be shown in this repository and on the demo page. The demo page may stay online after the project ends, without further polling.
   - Conditions are no raw data, no data of single scales, non-commercial use and the source credit "HiveWatch ([www.hivewatch.ch](https://www.hivewatch.ch))".
 
@@ -162,7 +162,7 @@ The training pipeline reads the feature store at one pinned dataset revision, tr
 - **Evaluation (`--mode eval`, manual).** An Optuna search (50 trials, seeded, with a time budget) runs on the CV of the training period. The model is then trained on the whole training period with a fixed number of rounds (median of the best CV iterations) and tested once on 2026. The chosen parameters go to [`configs/model.json`](configs/model.json). A run in Actions uploads this file as workflow artifact. The file is then committed by hand, and the weekly retrain only uses the committed version.
 - **Weekly retrain (`--mode retrain`).** The model is trained from scratch with the frozen parameters of `configs/model.json` on the newest revision. The last eight weeks of issue dates with final labels are the holdout, the training data ends ten days before it.
 
-**Promotion gate.** The gate compares challenger, champion and both baselines on the holdout rows whose target lies in March to September. A challenger becomes champion only if it is at least 0.01 kg/day better than the champion and better than both baselines. Two season rules keep winter out (review point A3). The holdout must end in March to September, and it must hold at least 200 rows with a target in that window. So nothing is promoted from October to February, and in March the 200 rows are reached only towards the end of the month. Polling ends on 10.01.2027, so within this project the only champion is the first one. The gate refuses the comparison if the champion was trained on a holdout day. The first champion comes from the evaluation protocol, if it beats both baselines on the 2026 season.
+**Promotion gate.** The gate compares challenger, champion and both baselines on the holdout rows whose target lies in March to September. A challenger becomes champion only if it is at least 0.01 kg/day better than the champion and better than both baselines. Two season rules keep winter out (review point A3). The holdout must end in March to September, and it must hold at least 200 rows with a target in that window. So nothing is promoted from October to February, and in March the 200 rows are reached only towards the end of the month. Polling ends on 12.02.2027, so within this project the only champion is the first one. The gate refuses the comparison if the champion was trained on a holdout day. The first champion comes from the evaluation protocol, if it beats both baselines on the 2026 season.
 
 **Model artifact.** `model.txt` (LightGBM) and `model.json` with the feature columns, both targets, the training period, `train_end`, the dataset revision, the Git commit, the parameters and the scores. The inference pipeline (MS4) checks its input columns against this list.
 
@@ -213,7 +213,7 @@ uv run python -m nectarflow.training.registry set-champion v1   # move the alias
 gh workflow run inference.yml                                     # forecast and deploy again
 ```
 
-**After the project.** HiveWatch allows polling until 10.01.2027 (`POLLING_END`). From then on the feature pipeline does nothing, and the inference writes nothing to the store or to MLflow. It only rebuilds the page with the last forecast and the status `polling_ended`. HiveWatch allows the page to stay online.
+**After the project.** HiveWatch allows polling until 12.02.2027 (`POLLING_END`), after the grading. From then on the feature pipeline does nothing, and the inference writes nothing to the store or to MLflow. It only rebuilds the page with the last forecast and the status `polling_ended`. HiveWatch allows the page to stay online.
 
 ## Run it
 

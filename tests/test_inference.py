@@ -246,7 +246,8 @@ def test_feature_pipeline_stops_after_the_polling_end(monkeypatch):
     class AfterEnd(pipeline.datetime):
         @classmethod
         def now(cls, tz=None):
-            return pipeline.datetime(2027, 1, 11, 9, 0, tzinfo=tz)
+            end = POLLING_END + pipeline.timedelta(days=1)
+            return pipeline.datetime(end.year, end.month, end.day, 9, 0, tzinfo=tz)
 
     monkeypatch.setattr(pipeline, "datetime", AfterEnd)
     monkeypatch.setattr(pipeline, "run", lambda *a, **k: pytest.fail("must not poll after the end"))

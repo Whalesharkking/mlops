@@ -96,9 +96,10 @@ MLFLOW_EXPERIMENT = "nectarflow"
 MLFLOW_INFERENCE_EXPERIMENT = "nectarflow-inference"  # one run per daily inference
 
 # --- Inference and monitoring (MS4) ---------------------------------------------------
-# HiveWatch allows polling until the project ends (permission of 19.10.2026). After this
-# day the feature pipeline stops and the page keeps the last forecast with a note.
-POLLING_END = date(2027, 1, 10)
+# HiveWatch allows polling for the project and its grading (permission of 19.10.2026, extended
+# from 10.01.2027 to 12.02.2027). After this day the feature pipeline stops and the page keeps
+# the last forecast with a note.
+POLLING_END = date(2027, 2, 12)
 
 # Drift: shift of the mean of the last DRIFT_WINDOW_DAYS against the same calendar days in
 # the champion's training years, in standard deviations of the reference. One value per day.

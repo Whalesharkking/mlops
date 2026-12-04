@@ -37,7 +37,7 @@
   - Rollback is two commands, `set-champion vN` in the registry and a new run of the inference workflow.
 - *What it cost:*
   - The live weeks fall into winter, where the error is small for every model and says little about the flow season. The backfill over 2026 covers the season.
-  - HiveWatch allows polling until 10.01.2027. After that the page keeps the last forecast with the status `polling_ended`.
+  - HiveWatch allows polling until 12.02.2027, extended from 10.01.2027 for the grading. After that the page keeps the last forecast with the status `polling_ended`.
 - *Look at first.* The live page and its `health.json`, `src/nectarflow/inference/run.py`, `.github/workflows/inference.yml`, `tests/test_inference.py`.
 
 = Response to MS3 reviews
