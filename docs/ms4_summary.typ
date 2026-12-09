@@ -37,6 +37,7 @@
   - Rollback is two commands, `set-champion vN` in the registry and a new run of the inference workflow. Tested on 09.12.2026, from v1 to v4 and back, each live within two minutes.
 - *What it cost:*
   - The live weeks fall into winter, where the error is small for every model and says little about the flow season. The backfill over 2026 covers the season.
+  - DagsHub winds down its platform in February 2027. Keeping it until the grading is agreed with the lecturer, and all runs, the registry and every model version are exported as a backup.
   - HiveWatch allows polling until 12.02.2027, extended from 10.01.2027 for the grading. After that the page keeps the last forecast with the status `polling_ended`.
 - *Look at first.* The live page and its `health.json`, `src/nectarflow/inference/run.py`, `.github/workflows/inference.yml`, `tests/test_inference.py`.
 
