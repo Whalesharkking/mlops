@@ -213,6 +213,8 @@ uv run python -m nectarflow.training.registry set-champion v1   # move the alias
 gh workflow run inference.yml                                     # forecast and deploy again
 ```
 
+Tested on 09.12.2026. `set-champion v4` and a new run put v4 live (deploy `48313338839-1`), then `set-champion v1` and another run brought v1 back (deploy `48313633917-1`). Both deploys passed the smoke test.
+
 **After the project.** HiveWatch allows polling until 12.02.2027 (`POLLING_END`), after the grading. From then on the feature pipeline does nothing, and the inference writes nothing to the store or to MLflow. It only rebuilds the page with the last forecast and the status `polling_ended`. HiveWatch allows the page to stay online.
 
 ## Run it
