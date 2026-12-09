@@ -40,11 +40,11 @@ Code: https://github.com/Whalesharkking/mlops.
 Hive data: HiveWatch (www.hivewatch.ch). Weather: Open-Meteo.com (CC BY 4.0).
 """
 
-# name on the page, colour (colour-blind safe), dashed line
+# name on the page, colour (CSS variable of page.html, light and dark, colour-blind safe), dashed line
 SERIES = {
-    "prediction": ("Model", "#c26a00", False),
-    "climatology": ("Climatology", "#2f6fc4", False),
-    "persistence": ("Persistence", "#6b7280", True),
+    "prediction": ("Model", "var(--c-model)", False),
+    "climatology": ("Climatology", "var(--c-clim)", False),
+    "persistence": ("Persistence", "var(--c-pers)", True),
 }
 INPUT_NAMES = {
     "tmax": "Max. temperature",
@@ -126,7 +126,7 @@ def ticks(low: float, high: float) -> list[float]:
     return [round(i * step, 2) for i in range(math.floor(low / step), math.ceil(high / step) + 1)]
 
 
-MEASURED = ("Measured", "#111827", False)
+MEASURED = ("Measured", "var(--c-measured)", False)
 
 
 def line_chart(
@@ -169,12 +169,13 @@ def line_chart(
     for n, (_, color, dashed, vals) in reversed(list(enumerate(lines))):
         pts = " ".join(f"{x(i):.1f},{y(v):.1f}" for i, v in enumerate(vals) if not math.isnan(v))
         style = (' stroke-dasharray="6 5"' if dashed else "") + f' stroke-width="{2.5 if n == 0 else 1.75}"'
-        parts.append(f'<polyline points="{pts}" fill="none" stroke="{color}"{style}/>')
+        parts.append(f'<polyline points="{pts}" fill="none" style="stroke:{color}"{style}/>')
     if lines:
         color, vals = lines[0][1], lines[0][3]
         r = 3 if len(days) <= 12 else 2
         parts += [
-            f'<circle cx="{x(i):.1f}" cy="{y(v):.1f}" r="{r}" fill="{color}"/>' for i, v in enumerate(vals)
+            f'<circle cx="{x(i):.1f}" cy="{y(v):.1f}" r="{r}" style="fill:{color}"/>'
+            for i, v in enumerate(vals)
         ]
 
     legend = [
