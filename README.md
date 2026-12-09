@@ -166,6 +166,8 @@ The training pipeline reads the feature store at one pinned dataset revision, tr
 
 **Model artifact.** `model.txt` (LightGBM) and `model.json` with the feature columns, both targets, the training period, `train_end`, the dataset revision, the Git commit, the parameters and the scores. The inference pipeline (MS4) checks its input columns against this list.
 
+**DagsHub wind-down.** DagsHub closes its platform in February 2027. Keeping it until the grading in January is agreed with the lecturer. As a backup, screenshots of the training runs and the model registry are in [`docs/backup/`](docs/backup/). A full export of all runs, the registry and every model version (09.12.2026) is kept outside the repository, because models do not belong in Git.
+
 **Choices**
 
 - The model is trained on `label_clean` and evaluated on the raw `label`, so a flagged day still counts as an error.
@@ -356,6 +358,7 @@ src/nectarflow/
 configs/model.json      frozen model parameters from the evaluation protocol
 tests/                  unit tests (run in CI)
 docs/                   proposal, milestone summaries (Typst → PDF via CI)
+  backup/               DagsHub screenshots of the training runs and the model registry
 .github/workflows/      scheduled pipelines and CI
 Dockerfile              multi-stage, uv, non-root
 pyproject.toml + uv.lock
