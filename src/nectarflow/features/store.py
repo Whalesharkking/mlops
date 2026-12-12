@@ -10,6 +10,8 @@ Layout (relative to the data directory and the repo root):
     raw/openmeteo/run=YYYY-MM-DD.parquet         archived hourly run, per location
     asof/labels/poll_date=YYYY-MM-DD.parquet     daily labels of the last 30 days as computed that day
     quality/n_scales.parquet                     scale count per poll date (history starts with the first run)
+    predictions/issue_date=YYYY-MM-DD_model=vN.parquet   forecasts of one day and model (inference)
+    monitoring/date=YYYY-MM-DD.parquet           live error and drift of one day (inference)
 """
 
 import logging
@@ -40,10 +42,28 @@ CLIMATOLOGY_PATH = "climatology/climatology.parquet"
 N_SCALES_PATH = "quality/n_scales.parquet"
 CARD_PATH = "README.md"
 
+# The configs give the Hub viewer one table per folder, otherwise it reads every Parquet file as
+# one table. The raw weather runs are left out, they are only an archive.
 DATASET_CARD = """---
 license: other
 pretty_name: Nectarflow features (HiveWatch Nordalpen)
 tags: [time-series, beekeeping, weather, feature-store]
+configs:
+  - config_name: features
+    data_files: "features/*.parquet"
+    default: true
+  - config_name: labels
+    data_files: "labels/labels.parquet"
+  - config_name: predictions
+    data_files: "predictions/*.parquet"
+  - config_name: monitoring
+    data_files: "monitoring/*.parquet"
+  - config_name: label_snapshots
+    data_files: "asof/labels/*.parquet"
+  - config_name: scale_count
+    data_files: "quality/n_scales.parquet"
+  - config_name: climatology
+    data_files: "climatology/climatology.parquet"
 ---
 
 # Nectarflow feature store
