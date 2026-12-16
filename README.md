@@ -222,7 +222,7 @@ After every daily feature run the inference pipeline forecasts the next ten days
 
 **Live error.** The first champion was trained up to 2025. Its forecasts for 2026 were made once afterwards (`--backfill`) and are out of sample. They are shown as `backfill`, apart from the forecasts made live each day, so the live error is not empty in the first weeks.
 
-**Drift.** For each weather input and the label, the mean of the last 28 days is compared with the same calendar days in the champion's training years, in standard deviations. Above 0.5 is shown as `watch`, above 1 as `warning`. PSI was tried first, but on 28 daily values it was above 0.25 in almost every week of 2026, so it would always warn. Neither drift nor the live error triggers a retrain. 28 days are few, a day is final only two days later, and the weekly retrain with its gate decides on new models.
+**Drift.** For each weather input and the label, the mean of the last 28 days is compared with the same calendar days in the champion's training years, in standard deviations. The weather inputs show covariate shift and the label shows label shift, while concept drift (the same weather bringing a different gain) shows only as a rising live MAE. Above 0.5 is shown as `watch`, above 1 as `warning`. PSI was tried first, but on 28 daily values it was above 0.25 in almost every week of 2026, so it would always warn. Neither drift nor the live error triggers a retrain. 28 days are few, a day is final only two days later, and the weekly retrain with its gate decides on new models.
 
 **Rollback in two commands.**
 
