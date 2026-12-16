@@ -57,6 +57,22 @@ flowchart LR
 | Training pipeline + MLflow registry | Done in MS3, see [`src/nectarflow/training/`](src/nectarflow/training/) |
 | Inference pipeline, monitoring, live page | Done in MS4, see [`src/nectarflow/inference/`](src/nectarflow/inference/) and [Inference pipeline](#inference-pipeline-and-live-page) |
 
+## Tools and alternatives
+
+Everything runs on free plans, with no running costs.
+
+| Tool | Used for | Why, and the alternative |
+|---|---|---|
+| HiveWatch API | Hive weight, the label | The only regional, intervention-filtered source, used with permission. Fallbacks in [Data sources](#data-sources--permission-to-use) |
+| Open-Meteo Single Runs | Weather forecasts | Archived runs since 03/2024, so past features use the forecast of that morning, not the observed weather |
+| Hugging Face dataset | Feature store | Versioned Parquet, every upload is a commit. Hopsworks or Feast would add an online store that a daily batch does not need |
+| MLflow on DagsHub | Tracking and registry | Hosted for free. W&B from the proposal failed at sign-in |
+| LightGBM, Optuna | Model and search | Fast on small tabular data, handles missing values. Optuna searches with a fixed seed |
+| GitHub Actions, cron-job.org | Running the pipelines, CI | Next to the code. cron-job.org starts the runs because the GitHub cron started the first retrain 13 h late |
+| Hugging Face Static Space | Live page | No compute and no cold start. Gradio from the proposal and Docker Spaces now need a paid plan |
+| uv, Docker | Reproducible setup | Locked dependencies, the same uv version everywhere, a non-root image |
+| pytest, ruff, Trivy | Quality | Tests, lint and an image scan on every push |
+
 ## Data sources & permission to use
 
 ### Hive weight from HiveWatch / BienenSchweiz (primary)
@@ -198,7 +214,7 @@ After every daily feature run the inference pipeline forecasts the next ten days
 | Page | [`site.py`](src/nectarflow/inference/site.py) | Writes `index.html`, `health.json`, `predictions.json` and `monitoring.json`. The page shows the next ten days with the typical error, and the last 30 measured days next to the forecast made that morning. It follows the light or dark setting of the viewer's system |
 | Deploy | [`deploy.py`](src/nectarflow/inference/deploy.py) | Uploads the folder to the Static Space in one commit, then polls the live `health.json` until it shows this deploy id and model version, otherwise the job fails |
 
-**Serving shape: batch.** The features change once a day, so the forecast does too. A server that predicts on request would compute the same ten numbers again for every visitor. The pipeline computes them once and the page is static HTML, rendered with the data, with an inline SVG chart and no JavaScript. A Static Space is served without compute, so it has no cold start and answers the first request after a night without visitors at once. Gradio and Docker Spaces now need a paid plan, which is why the page is not a Gradio app as planned in the proposal. The whole system runs on free plans (GitHub Actions, Hugging Face, DagsHub), with no running costs.
+**Serving shape: batch.** The features change once a day, so the forecast does too. A server that predicts on request would compute the same ten numbers again for every visitor. The pipeline computes them once and the page is static HTML, rendered with the data, with an inline SVG chart and no JavaScript. A Static Space is served without compute, so it has no cold start and answers the first request after a night without visitors at once.
 
 **Health.** [`health.json`](https://whalesharkking-nectarflow.static.hf.space/health.json) holds `status` (`ok`, `stale` or `polling_ended`), `model_version`, `model_git_commit`, `feature_time` (issue date of the forecast), `predicted_at`, `data_revision`, `code_commit` and `deploy_id`. The page shows the status with the prediction time in its header, and the model version, its commit, the data revision and the deploy id in its footer. Every inference run is also logged to MLflow (experiment `nectarflow-inference`) with the deployed version, the live MAE and the drift values, so they form a time series.
 
@@ -316,18 +332,19 @@ uv run pytest
 uv run ruff check . && uv run ruff format --check .
 ```
 
-Tests, lint and format check run without network in CI on every push:
+Tests, lint and format check run without network in CI on every push. Fake APIs and synthetic data replace HiveWatch, Open-Meteo, the Hub and the MLflow server.
 
-- [`test_labels.py`](tests/test_labels.py) checks that the label runs from midnight to midnight and ignores the noon dip. It also covers the half-hour timestamps of 2019-2020, a missing midnight, the daylight-saving change, `is_final` after two days and the seasonal `jump_flag`.
-- [`test_compute.py`](tests/test_compute.py) checks that momentum windows end at t0−2 and never see non-final days, and that a gap makes a window empty. It also checks that the climatology uses only 2019-2023 and wraps around new year, and that each issue date gets ten rows without a label.
-- [`test_weather.py`](tests/test_weather.py) checks that incomplete or missing runs are rejected. It also covers local calendar days, the mean over the locations, the unit conversion and the first hour, which must not count as zero.
-- [`test_pipeline.py`](tests/test_pipeline.py) runs the whole pipeline with fake APIs. It checks the store layout, that an incomplete run is skipped, that a rerun changes nothing and that the as-of archive holds daily labels only.
-- [`test_pipeline.py`](tests/test_pipeline.py) also checks that a failed scale count leaves only an empty value, that a missing label of t0−2 is flagged while the features are still written and the job then exits with an error, and that the run uploads what it has even if HiveWatch fails.
-- [`test_hivewatch.py`](tests/test_hivewatch.py) checks the retry on outages and the immediate failure on client errors.
-- [`test_quality.py`](tests/test_quality.py) checks the missing-label shares and the label changes from as-of snapshots.
-- [`test_training.py`](tests/test_training.py) runs the training pipeline on synthetic data. It checks the join on `target_date` with final labels only, the pinned revision, that CV folds never share a target and keep issue dates whole, that all predictors are scored on the same rows, every branch of the gate and the refusal of a champion that saw the holdout. Both protocols run end to end against a local MLflow store with the real registry code. The champion alias follows the gate, a second evaluation never replaces the champion, a retrain without champion stops, and two fits give the same predictions. Only a missing model or alias counts as no champion, a server error is raised, and one run holds at most one model.
-- [`test_inference.py`](tests/test_inference.py) checks that a forecast carries model version, revision and both baselines, the input checks, that the backfill stays out of sample, the live MAE on final labels and the same rows only, the drift warning on a shifted window, the page status ok, stale and polling ended, the daily run end to end, that the feature pipeline stops after the polling end, that the smoke test accepts only this build, the rollback in the registry, and the inference and registry CLI against a local MLflow store.
-- [`test_store.py`](tests/test_store.py) checks the upload to the Hub with a fake API. Written files and the dataset card go up in one commit, files already on the Hub are skipped and local mode never uploads.
+| File | Checks |
+|---|---|
+| [`test_hivewatch.py`](tests/test_hivewatch.py) | Retry on outages, immediate failure on client errors |
+| [`test_weather.py`](tests/test_weather.py) | Incomplete or missing runs are rejected. Local calendar days, mean over the locations, unit conversion, the first hour does not count as zero |
+| [`test_labels.py`](tests/test_labels.py) | Midnight to midnight, the noon dip is ignored. Half-hour timestamps of 2019-2020, a missing midnight, the daylight-saving change, `is_final` after two days, the seasonal `jump_flag` |
+| [`test_compute.py`](tests/test_compute.py) | Momentum ends at t0−2, never sees non-final days, a gap makes a window empty. Climatology only from 2019-2023 and wraps around new year. Ten rows per issue date without a label |
+| [`test_quality.py`](tests/test_quality.py) | Missing-label shares and label changes from as-of snapshots |
+| [`test_store.py`](tests/test_store.py) | Written files and the dataset card go up in one commit, files already on the Hub are skipped, local mode never uploads |
+| [`test_pipeline.py`](tests/test_pipeline.py) | The whole pipeline. Store layout, an incomplete run is skipped, a rerun changes nothing, the as-of archive holds daily labels only. A failed scale count leaves an empty value. A missing label of t0−2 is flagged, the features are still written and the job exits with an error. The run uploads what it has even if HiveWatch fails |
+| [`test_training.py`](tests/test_training.py) | Join on `target_date` with final labels only, the pinned revision, CV folds never share a target and keep issue dates whole, all predictors scored on the same rows, every branch of the gate, the refusal of a champion that saw the holdout. Both protocols end to end against a local MLflow store with the real registry code. The alias follows the gate, a second evaluation never replaces the champion, a retrain without champion stops, two fits give the same predictions. Only a missing model or alias counts as no champion, a server error is raised, one run holds at most one model |
+| [`test_inference.py`](tests/test_inference.py) | A forecast carries model version, revision and both baselines. Input checks, the backfill stays out of sample, live MAE on final labels and the same rows only, drift warning on a shifted window, page status ok, stale and polling ended, the daily run end to end, the feature pipeline stops after the polling end, the smoke test accepts only this build, the rollback, the inference and registry CLI against a local MLflow store |
 
 ## Repository layout
 
