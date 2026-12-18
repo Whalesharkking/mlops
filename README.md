@@ -314,7 +314,6 @@ Secrets live only in `.env` (gitignored) locally and in GitHub Secrets in CI. `H
 | [`feature-daily.yml`](.github/workflows/feature-daily.yml) | daily 08:30 UTC by cron-job.org, or manual | Polls HiveWatch and Open-Meteo, waits up to 2 h for a complete run, writes features, labels and the raw weather run, pushes to the HF Hub. Fails if today's run never completes |
 | [`train.yml`](.github/workflows/train.yml) | weekly Monday 12:00 UTC by cron-job.org, or manual with mode, revision and an optional replay day | Weekly retrain with the gate, then the label quality report (it never blocks the training). Manual `eval` reruns the evaluation protocol and uploads `configs/model.json` as artifact. With `as_of` it replays a past weekly run and registers nothing |
 | [`inference.yml`](.github/workflows/inference.yml) | after every daily feature run (`workflow_run`), or manual with an optional backfill | Forecast with the champion, monitoring, page build, deploy to the Static Space and smoke test of the live `health.json`. Exits with an error if today's features are missing, the page then shows the latest forecast as stale |
-| [`watchdog.yml`](.github/workflows/watchdog.yml) | daily 12:00 UTC (GitHub cron), or manual | Checks that today's features are on the Hub. If they are missing and no daily run is queued or running, it starts the daily run while it is still before 20:00 Zurich time and fails, so the missed trigger is reported by mail |
 | [`backfill.yml`](.github/workflows/backfill.yml) | manual (`workflow_dispatch`) with start, end, force | Same module as the daily run, for a date range |
 | [`ci.yml`](.github/workflows/ci.yml) | push / pull request | Lint (ruff), unit tests, builds and smoke-tests the Docker image, Trivy scan (fails on fixable critical CVEs) |
 | [`render-pdf.yml`](.github/workflows/render-pdf.yml) | push to `docs/` | Renders the Typst docs to PDF |
@@ -337,7 +336,7 @@ The token is stored only at cron-job.org and is the same for both jobs. To set t
 3. Add the headers `Authorization: Bearer <token>`, `Accept: application/vnd.github+json` and the body `{"ref": "main"}`.
 4. Run each job once by hand and check that a run appears in the Actions tab.
 
-If cron-job.org misses a day, the watchdog notices it (review E3). Every day at 12:00 UTC it checks for today's feature file on the Hub. If it is missing and no daily run is queued or running, it starts the daily run and fails, so GitHub sends a mail. That the inference then follows through `workflow_run`, as for any daily run, has not happened in practice yet. It never starts the daily run after 20:00 Zurich time, because a run that ends after midnight would meet the weather run of the next day. The watchdog stays on GitHub on purpose, a watchdog on cron-job.org would fail together with the trigger it watches. GitHub starts it late at times, once 13 hours. A run before 12:00 Zurich time is such a late run, it checks the day before and only reports, so it never starts a daily run at night. A missed day can also be filled later with the backfill.
+If cron-job.org misses a day, it is reported without a second scheduler (review E3). Both jobs on cron-job.org send a notification when a call fails, for example when the token has expired, and GitHub sends a mail when a started run fails. A GitHub cron as fallback was tried and dropped, because GitHub starts scheduled runs hours late, once 13 hours, so a fallback could start the daily run at night before the weather run of the day exists. The page shows the date of its forecast, so a missed day is also visible there. A full outage of cron-job.org itself is not reported. A missed day can be filled later with the backfill.
 
 ## Tests
 
@@ -358,7 +357,6 @@ Tests, lint and format check run without network in CI on every push. Fake APIs 
 | [`test_store.py`](tests/test_store.py) | Written files and the dataset card go up in one commit, files already on the Hub are skipped, local mode never uploads |
 | [`test_pipeline.py`](tests/test_pipeline.py) | The whole pipeline. Store layout, an incomplete run is skipped, a rerun changes nothing, the as-of archive holds daily labels only. A failed scale count leaves an empty value. A missing label of t0−2 is flagged, the features are still written and the job exits with an error. The run uploads what it has even if HiveWatch fails |
 | [`test_training.py`](tests/test_training.py) | Join on `target_date` with final labels only, the pinned revision, CV folds never share a target and keep issue dates whole, all predictors scored on the same rows, every branch of the gate, the refusal of a champion that saw the holdout. Both protocols end to end against a local MLflow store with the real registry code. The alias follows the gate, a second evaluation never replaces the champion, a retrain without champion stops, two fits give the same predictions. Only a missing model or alias counts as no champion, a server error is raised, one run holds at most one model. A replay sees only what was final on its day and never touches the registry, and the bootstrap resamples whole issue dates |
-| [`test_watchdog.py`](tests/test_watchdog.py) | Present features start nothing, missing ones start the daily run and fail, a queued or running daily run is not started twice, nothing is started after 20:00, a late run at night checks the day before and starts nothing, nothing is watched after the polling end |
 | [`test_inference.py`](tests/test_inference.py) | A forecast carries model version, revision and both baselines. Input checks, the backfill stays out of sample, live MAE on final labels and the same rows only, drift warning on a shifted window, page status ok, stale and polling ended, the daily run end to end, the feature pipeline stops after the polling end, the smoke test accepts only this build, the rollback, the inference and registry CLI against a local MLflow store |
 
 ## Repository layout
@@ -374,7 +372,6 @@ src/nectarflow/
     store.py            feature store on the Hugging Face Hub
     pipeline.py         entry point for the daily run and the backfill
     quality.py          label availability and changes from the as-of archive
-    watchdog.py         starts the daily run if the external trigger missed it
   training/
     data.py             read features and final labels at a pinned revision
     cv.py               expanding-window folds and gate holdout over issue dates

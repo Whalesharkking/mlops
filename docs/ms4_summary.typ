@@ -31,7 +31,7 @@
   - Every deploy is checked. After the upload the job polls the live `health.json` until it shows the deploy id and model version of this build, otherwise it fails.
   - Drift as a shift of the mean, not PSI. On 28 daily values the PSI was above 0.25 in almost every week of 2026, so it would always warn. The shift compares the last 28 days with the same days in the training years and passes one standard deviation only in clearly unusual weeks, such as the hot July of 2026. Neither drift nor the live error triggers a retrain, the weekly retrain with its gate decides.
   - The live error would be empty for weeks, because a day is final only two days later. So the first champion, trained up to 2025, forecast all of 2026 once. These rows are out of sample and shown as `backfill`, apart from the live rows.
-  - Both scheduled pipelines are started by cron-job.org, now also the weekly retrain, because GitHub started the first scheduled retrain 13 hours late. A GitHub watchdog at noon catches a missed daily trigger (E3).
+  - Both scheduled pipelines are started by cron-job.org, now also the weekly retrain, because GitHub started the first scheduled retrain 13 hours late.
   - Rollback is two commands, `set-champion vN` in the registry and a new run of the inference workflow. Tested on 09.12.2026, from v1 to v4 and back.
 - *What it cost:*
   - The live weeks fall into winter, where the error is small for every model and says little about the flow season. The backfill over 2026 covers the season.
@@ -63,8 +63,8 @@ All labels are from the MS3 editorial summary, which covers every point of both 
   Confirmed for the flow peak. Every retrain bootstraps the gain over blocks of seven issue dates, since the horizons of a day share one weather run and neighbouring days share the week's weather. The 95 % intervals are −0.010 to +0.011 (15.07.) and −0.004 to +0.002 (30.09.). In July 0.01 lies inside, so the gate now also needs the lower end of the interval above zero. A higher fixed margin would block the calm autumn, while the interval scales with the noise of the season. The margin stays as the minimum size of a gain. With eight blocks the interval covers somewhat less than 95 %.
 ]
 
-#entry("E3", "One external trigger for the daily feature run", "Changed", "9263479, 50e6c39, features/watchdog.py")[
-  A GitHub cron at 12:00 UTC checks that today's features are on the Hub. If not, and no daily run is still queued or running, it starts the daily run and fails, so the missed trigger is reported by mail. It never starts the run after 20:00 Zurich time, so a late run cannot end after midnight, which was the reason the old GitHub fallback was removed. It stays on GitHub so that it does not fail together with cron-job.org, and a late start of it at night only checks the day before.
+#entry("E3", "One external trigger for the daily feature run", "Rejected", "README.md")[
+  No GitHub cron as fallback. GitHub starts scheduled runs hours late, once 13 hours, which is why the runs moved to cron-job.org, and a late fallback could start the daily run at night before the day's weather run exists. A missed run is still reported. Both cron-job.org jobs notify when a call fails, for example on an expired token, GitHub mails when a started run fails, and the page shows the date of its forecast. A full outage of cron-job.org itself stays unreported, which I accept for a project of a few more weeks.
 ]
 
 #entry("E4", "Momentum features", "Changed", "03bc0a9, README.md")[
