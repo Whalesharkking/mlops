@@ -180,6 +180,15 @@ The training pipeline reads the feature store at one pinned dataset revision, tr
 
 **Promotion gate.** The gate compares challenger, champion and both baselines on the holdout rows whose target lies in March to September. A challenger becomes champion only if it is at least 0.01 kg/day better than the champion and better than both baselines. Two season rules keep winter out (review point A3). The holdout must end in March to September, and it must hold at least 200 rows with a target in that window. So nothing is promoted from October to February, and in March the 200 rows are reached only towards the end of the month. Polling ends on 12.02.2027, so within this project the only champion is the first one. The gate refuses the comparison if the champion was trained on a holdout day. The first champion comes from the evaluation protocol, if it beats both baselines on the 2026 season.
 
+**Replay on real data (MS3 review A1).** No weekly run can promote within the project, so `--as-of <day>` replays the weekly run of a past day. It cuts the data to what was known on that day: issue dates up to the day and only targets that were final then, two days before. A cut on the issue date alone would keep labels from the future. A replay registers nothing and leaves the champion alias alone, it logs the gate decision, the holdout table and the model with the MLflow run.
+
+| Replay as of | Holdout (issue dates) | Season rows | Challenger | Champion v1 | Gain, 95 % interval | Gate |
+|---|---|---|---|---|---|---|
+| 15.07.2026 | 19.05. to 13.07. | 495 | 0.302 | 0.301 | −0.001 (−0.006 to +0.004) | refused, not 0.01 better |
+| 30.09.2026 | 04.08. to 28.09. | 505 | 0.083 | 0.082 | −0.001 (−0.002 to +0.001) | refused, not 0.01 better |
+
+The challenger is trained on everything up to ten days before its holdout, so it knows the first half of 2026. It is not better than v1, which was trained up to 2025. A refit on 2026 gains nothing, so the live system keeps v1 (review A2). The gain is bootstrapped over issue dates, because the ten horizons of one day share one weather run (review A3). Both intervals stay below the margin of 0.01 kg/day, so the margin is above the noise and stays. Neighbouring days are correlated as well, so the intervals are rather too narrow. The gate does not refit on all data after a promotion. The served model is the one the gate measured, and a refit would have seen seven of the eight holdout weeks of the next weekly run.
+
 **Model artifact.** `model.txt` (LightGBM) and `model.json` with the feature columns, both targets, the training period, `train_end`, the dataset revision, the Git commit, the parameters and the scores. The inference pipeline (MS4) checks its input columns against this list.
 
 **DagsHub wind-down.** DagsHub closes its platform in February 2027. Keeping it until the grading in January is agreed with the lecturer. As a backup, screenshots of the training runs and the model registry are in [`docs/backup/`](docs/backup/). A full export of all runs, the registry and every model version (09.12.2026) is kept outside the repository, because models do not belong in Git.
@@ -188,7 +197,7 @@ The training pipeline reads the feature store at one pinned dataset revision, tr
 
 - The model is trained on `label_clean` and evaluated on the raw `label`, so a flagged day still counts as an error.
 - LightGBM uses the L1 objective (the metric is MAE), a fixed seed and deterministic mode. Two runs on the same revision give the same model.
-- Almost all of the gain over climatology comes from the weather forecast. `--mode ablation` retrains with the frozen config without each feature group. Without the weather the model reaches 0.249 (season 0.285), the level of climatology. Without the momentum it stays at 0.209.
+- Almost all of the gain over climatology comes from the weather forecast. `--mode ablation` retrains with the frozen config without each feature group. Without the weather the model reaches 0.249 (season 0.285), the level of climatology. Without the momentum it stays at 0.209. The momentum stays in the model all the same (review E4). The champion is trained with it, a model without it could not pass the gate before the code freeze, persistence needs `mom_1d` anyway, and one test year is little evidence for dropping it.
 - The season window is March to September, not April to July as in the proposal. The gate needs the same window for its rule, and April to July would leave out March, August and September.
 - `n_scales` is not a feature, because it would be a linear guess in training and a real count in serving. As a sample weight it made the CV worse (MAE 0.188 instead of 0.184), so it is not used (review point E4).
 
@@ -233,7 +242,7 @@ gh workflow run inference.yml                                     # forecast and
 
 Tested on 09.12.2026. `set-champion v4` and a new run put v4 live (deploy `48313338839-1`), then `set-champion v1` and another run brought v1 back (deploy `48313633917-1`). Both deploys passed the smoke test.
 
-**After the project.** HiveWatch allows polling until 12.02.2027 (`POLLING_END`), after the grading. From then on the feature pipeline does nothing, and the inference writes nothing to the store or to MLflow. It only rebuilds the page with the last forecast and the status `polling_ended`. HiveWatch allows the page to stay online.
+**After the project.** HiveWatch allows polling until 12.02.2027 (`POLLING_END`), after the grading. From then on the feature pipeline does nothing, and the inference writes nothing to the store or to MLflow. It only rebuilds the page with the last forecast and the status `polling_ended`. HiveWatch allows the page to stay online. Forecasts are scored as long as labels arrive. A day is measured two days later, so the live error covers target days up to two days before the last poll, and the forecasts for later days stay unscored. The evaluation of the live system is the backfill over 2026 plus the live weeks from December to February. After the last poll the inference is started once by hand, so the page switches to `polling_ended`. No result on 2027 is used to choose or tune a model, 2027 is only monitored (review E5).
 
 ## Run it
 
@@ -258,6 +267,8 @@ uv run python -m nectarflow.training.evaluate --until 2026-11-27 --revision b3cb
 # training: evaluation protocol (search, test on 2026) and the weekly retrain
 uv run python -m nectarflow.training.train --mode eval --revision b3cb43fd9543d00304f448eb947d4af3509dac08
 uv run python -m nectarflow.training.train --mode retrain
+# replay the weekly run of a past day, registers nothing (review A1)
+uv run python -m nectarflow.training.train --mode retrain --as-of 2026-09-30
 # feature ablation on 2026 with the frozen config (no MLflow needed)
 uv run python -m nectarflow.training.train --mode ablation --revision b3cb43fd9543d00304f448eb947d4af3509dac08
 # without a DagsHub account, MLflow file store with registry in DATA_DIR/mlruns
@@ -299,8 +310,9 @@ Secrets live only in `.env` (gitignored) locally and in GitHub Secrets in CI. `H
 | Workflow | Trigger | What it does |
 |---|---|---|
 | [`feature-daily.yml`](.github/workflows/feature-daily.yml) | daily 08:30 UTC by cron-job.org, or manual | Polls HiveWatch and Open-Meteo, waits up to 2 h for a complete run, writes features, labels and the raw weather run, pushes to the HF Hub. Fails if today's run never completes |
-| [`train.yml`](.github/workflows/train.yml) | weekly Monday 12:00 UTC by cron-job.org, or manual with mode and revision | Weekly retrain with the gate, then the label quality report (it never blocks the training). Manual `eval` reruns the evaluation protocol and uploads `configs/model.json` as artifact |
+| [`train.yml`](.github/workflows/train.yml) | weekly Monday 12:00 UTC by cron-job.org, or manual with mode, revision and an optional replay day | Weekly retrain with the gate, then the label quality report (it never blocks the training). Manual `eval` reruns the evaluation protocol and uploads `configs/model.json` as artifact. With `as_of` it replays a past weekly run and registers nothing |
 | [`inference.yml`](.github/workflows/inference.yml) | after every daily feature run (`workflow_run`), or manual with an optional backfill | Forecast with the champion, monitoring, page build, deploy to the Static Space and smoke test of the live `health.json`. Exits with an error if today's features are missing, the page then shows the latest forecast as stale |
+| [`watchdog.yml`](.github/workflows/watchdog.yml) | daily 12:00 UTC (GitHub cron), or manual | Checks that today's features are on the Hub. If not, it starts the daily run while it is still before 20:00 Zurich time, and it fails in any case, so the missed trigger is reported by mail |
 | [`backfill.yml`](.github/workflows/backfill.yml) | manual (`workflow_dispatch`) with start, end, force | Same module as the daily run, for a date range |
 | [`ci.yml`](.github/workflows/ci.yml) | push / pull request | Lint (ruff), unit tests, builds and smoke-tests the Docker image, Trivy scan (fails on fixable critical CVEs) |
 | [`render-pdf.yml`](.github/workflows/render-pdf.yml) | push to `docs/` | Renders the Typst docs to PDF |
@@ -323,7 +335,7 @@ The token is stored only at cron-job.org and is the same for both jobs. To set t
 3. Add the headers `Authorization: Bearer <token>`, `Accept: application/vnd.github+json` and the body `{"ref": "main"}`.
 4. Run each job once by hand and check that a run appears in the Actions tab.
 
-There is no GitHub cron as fallback, because a run started many hours late can fall after midnight, before the new weather run exists. API triggers also keep working when GitHub disables schedules after 60 days without activity in the repo. If cron-job.org misses a day, a run can be started by hand in the Actions tab, and a missed day can be filled later with the backfill.
+If cron-job.org misses a day, the watchdog notices it (review E3). Every day at 12:00 UTC it checks for today's feature file on the Hub, starts the daily run if it is missing and fails, so GitHub sends a mail. It never starts the daily run after 20:00 Zurich time, because a run that ends after midnight would meet the weather run of the next day. A late GitHub cron does no harm here. A missed day can also be filled later with the backfill.
 
 ## Tests
 
@@ -343,7 +355,8 @@ Tests, lint and format check run without network in CI on every push. Fake APIs 
 | [`test_quality.py`](tests/test_quality.py) | Missing-label shares and label changes from as-of snapshots |
 | [`test_store.py`](tests/test_store.py) | Written files and the dataset card go up in one commit, files already on the Hub are skipped, local mode never uploads |
 | [`test_pipeline.py`](tests/test_pipeline.py) | The whole pipeline. Store layout, an incomplete run is skipped, a rerun changes nothing, the as-of archive holds daily labels only. A failed scale count leaves an empty value. A missing label of t0−2 is flagged, the features are still written and the job exits with an error. The run uploads what it has even if HiveWatch fails |
-| [`test_training.py`](tests/test_training.py) | Join on `target_date` with final labels only, the pinned revision, CV folds never share a target and keep issue dates whole, all predictors scored on the same rows, every branch of the gate, the refusal of a champion that saw the holdout. Both protocols end to end against a local MLflow store with the real registry code. The alias follows the gate, a second evaluation never replaces the champion, a retrain without champion stops, two fits give the same predictions. Only a missing model or alias counts as no champion, a server error is raised, one run holds at most one model |
+| [`test_training.py`](tests/test_training.py) | Join on `target_date` with final labels only, the pinned revision, CV folds never share a target and keep issue dates whole, all predictors scored on the same rows, every branch of the gate, the refusal of a champion that saw the holdout. Both protocols end to end against a local MLflow store with the real registry code. The alias follows the gate, a second evaluation never replaces the champion, a retrain without champion stops, two fits give the same predictions. Only a missing model or alias counts as no champion, a server error is raised, one run holds at most one model. A replay sees only what was final on its day and never touches the registry, and the bootstrap resamples whole issue dates |
+| [`test_watchdog.py`](tests/test_watchdog.py) | Present features start nothing, missing ones start the daily run and fail, nothing is started after 20:00, nothing is watched after the polling end |
 | [`test_inference.py`](tests/test_inference.py) | A forecast carries model version, revision and both baselines. Input checks, the backfill stays out of sample, live MAE on final labels and the same rows only, drift warning on a shifted window, page status ok, stale and polling ended, the daily run end to end, the feature pipeline stops after the polling end, the smoke test accepts only this build, the rollback, the inference and registry CLI against a local MLflow store |
 
 ## Repository layout
@@ -359,6 +372,7 @@ src/nectarflow/
     store.py            feature store on the Hugging Face Hub
     pipeline.py         entry point for the daily run and the backfill
     quality.py          label availability and changes from the as-of archive
+    watchdog.py         starts the daily run if the external trigger missed it
   training/
     data.py             read features and final labels at a pinned revision
     cv.py               expanding-window folds and gate holdout over issue dates
