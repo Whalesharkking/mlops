@@ -52,7 +52,7 @@ All labels are from the MS3 editorial summary, which covers every point of both 
 ]
 
 #entry("A1", "The promotion path never runs on real data (also B1)", "Changed", "59d8e92, training/train.py")[
-  `--mode retrain --as-of <day>` replays a past weekly run. It cuts to issue dates up to the day *and* to targets that were final then, two days before. A cut on the issue date alone, as suggested, would keep labels from the future in the holdout. A replay registers nothing and logs the decision and the model with the run. Replayed on dataset revision `822b93c` with the live champion v1, for 15.07.2026 (495 season rows) and 30.09.2026 (505) every season rule passed, both baselines were beaten and the gate refused on the champion rule. The challenger reached 0.302 and 0.083 against 0.301 and 0.082 for v1.
+  `--mode retrain --as-of <day>` replays a past weekly run. It cuts to issue dates up to the day *and* to targets that were final then, two days before. A cut on the issue date alone, as suggested, would keep labels from the future in the holdout. A replay registers nothing and logs the decision and the model with the run. Replayed in Actions on dataset revision `822b93c` with the live champion v1 (MLflow runs `train-replay-*`), for 15.07.2026 (495 season rows) and 30.09.2026 (505) every season rule passed, both baselines were beaten and the gate refused on the champion rule. The challenger reached 0.302 and 0.083 against 0.301 and 0.082 for v1.
 ]
 
 #entry("A2", "The served model never sees 2026 (also B2)", "Changed", "59d8e92, README.md")[

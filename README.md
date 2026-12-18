@@ -177,7 +177,7 @@ The training pipeline reads the feature store at one pinned dataset revision, tr
 | 15.07.2026 | 19.05. to 13.07. | 495 | 0.599 | 0.462 | 0.302 | 0.301 | −0.001 (−0.010 to +0.011) | refused, not 0.01 better |
 | 30.09.2026 | 04.08. to 28.09. | 505 | 0.122 | 0.104 | 0.083 | 0.082 | −0.001 (−0.004 to +0.002) | refused, not 0.01 better |
 
-Season MAE in kg/day, replayed on dataset revision `822b93c` (18.12.2026) with the live champion v1.
+Season MAE in kg/day, replayed in GitHub Actions on dataset revision `822b93c` (18.12.2026) with the live champion v1, MLflow runs `train-replay-2026-07-15` and `train-replay-2026-09-30`.
 
 The challenger knows 2026 up to 18.05. (July replay) and 03.08. (September replay) and is not better than v1, so the live system keeps v1 (MS3 review A2). The gain is bootstrapped over blocks of seven issue dates. In July its interval reaches +0.011, so a gain of 0.01 can still be chance, and the gate now also needs the lower end of the interval above zero (MS3 review A3). The reasons, also against a refit after the gate, are in the [MS4 summary](docs/ms4_summary.pdf).
 
