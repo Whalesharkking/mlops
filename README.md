@@ -34,11 +34,9 @@ The target is at least 10 % better than the better baseline for *h* = 1…5, and
 flowchart LR
   subgraph src["Live data"]
     H["HiveWatch API<br/>regional weight, nightly"]
-    T["TrachtNet Bayern<br/>fallback, not built"]
     O["Open-Meteo Single Runs<br/>ECMWF IFS, 10 days"]
   end
   H --> FP
-  T -.->|"fallback"| FP
   O --> FP
   FP["Feature pipeline<br/>daily 08:30 UTC + backfill<br/>GitHub Actions"] -->|"features + labels"| FS[("Feature store<br/>Parquet on HF Hub")]
   FS -->|"read"| TP["Training pipeline<br/>weekly, LightGBM"]
@@ -84,24 +82,16 @@ Everything runs on free plans, with no running costs.
   - Derived regional daily values may be shown in this repository and on the demo page. The demo page may stay online after the project ends, without further polling.
   - Conditions are no raw data, no data of single scales, non-commercial use and the source credit "HiveWatch ([www.hivewatch.ch](https://www.hivewatch.ch))".
 
-### Fallback options for the hive weight (tested 15.10.2026)
+### Fallback for the hive weight
 
-| Source | Result | Usable as fallback? |
-|---|---|---|
-| HiveWatch `public/region/11/midnightvalues` | Regional daily deltas, but only for the last 8 days and from the same provider | No, not independent. It is used to cross-check the label |
-| [Hiveeyes](https://swarm.hiveeyes.org) | Open API (no key). There are 332 public dashboards, none in Switzerland, and the sampled nodes are inactive (e.g. last data May 2023). It serves raw single-hive weight that still includes interventions | No |
-| [TrachtNet](https://www.bienenkunde.rlp.de) (DLR Rheinland-Pfalz & LWG Bayern) | Public web portal without login. It provides daily **corrected** weight change per region and the **number of scales per day**. Data runs from 2011 and is fresh up to the previous day. Bayern had about 127 scales in 2019, about 250 in 2025 and about 335 in 2026. Switzerland has only 1 to 4 scales | **Yes**, Bayern / Oberbayern |
-
-TrachtNet was also asked on 15.10.2026 (no reply yet). Its adapter is only built if the HiveWatch access breaks. TrachtNet covers Bavaria, not the Nordalpen, so the model would then have to be retrained for the new region.
-
-Switzerland has no other open hive-scale API. I checked the Romandie, Ticino, Agroscope and opendata.swiss.
+Switzerland has no independent open hive-scale source. Checked on 15.10.2026 were HiveWatch's own daily values, Hiveeyes, the Romandie, Ticino, Agroscope and opendata.swiss. TrachtNet (DLR Rheinland-Pfalz, LWG Bayern) publishes corrected regional daily changes for Bavaria and would only be used, with a retrained model, if the HiveWatch access broke.
 
 ### Weather forecasts from the Open-Meteo Single Runs API
 
 - **Endpoint.** `https://single-runs-api.open-meteo.com/v1/forecast`. It serves every archived run of **ECMWF IFS HRES (9 km)** since 14.03.2024 and needs no key. The data comes from [Open-Meteo](https://open-meteo.com/) under CC BY 4.0.
 - **Run used.** The 00 UTC run for four locations (Lucerne, Schwyz, Altdorf and Sarnen). The values are averaged and aggregated from hourly to daily.
 - **Run completeness.** At 07:46 UTC the same day's 00 UTC run was only partly available (72 of 240 h). The pipeline therefore starts at 08:30 UTC, refuses to write a run with fewer than 240 hours, and polls again every 10 minutes for up to two hours (see [Schedule](#schedule)).
-- **Rate limit.** One request with four locations counts as about four calls (the free tier allows 600 per minute and 5000 per hour). The backfill waits 1.5 s between runs and waits out HTTP 429.
+
 
 ## Label & features
 
@@ -111,8 +101,8 @@ One row per forecast day *t0* and horizon *h*. Each row stores **two dates**, th
 
 - The label is the net weight change of one day, measured as the weight at midnight after the day minus the weight at midnight before it.
 - Days without a midnight value stay empty and are not interpolated.
-- Cross-checked against HiveWatch's own daily deltas (`public/region/11/midnightvalues`), the labels agree within 0.004 kg in September 2026 and within 0.018 kg (mean 0.007 kg) on 17.10.2026. HiveWatch computes those deltas slightly differently. The difference is small next to a daily change of 0.1 to 0.5 kg.
-- A label counts as final only after 2 days, because scales can upload late. The as-of archive confirms this. From 17.10. to 29.11.2026 the label of the previous day was still missing at poll time on 39 of 44 days, and on every day since 22.10. The label of two days before was always there, and 0 of 72 labels changed after they first appeared. The daily run checks the label of two days before and fails if it is missing. [`quality.py`](src/nectarflow/features/quality.py) reports the weekly share of missing labels in every weekly training run.
+- The labels agree with HiveWatch's own daily deltas within 0.02 kg, small next to a daily change of 0.1 to 0.5 kg.
+- A label counts as final only after 2 days, because scales upload late. In the as-of archive (17.10. to 29.11.2026) the label of the previous day was missing on 39 of 44 days, the one of two days before never, and no final label changed afterwards. The daily run fails if the label of two days before is missing, and [`quality.py`](src/nectarflow/features/quality.py) reports the weekly share of missing labels.
 
 **Features** (one row per issue date *t0* and horizon *h*, defined once in [`compute.py`](src/nectarflow/features/compute.py) and [`config.py`](src/nectarflow/common/config.py) for training and inference)
 
@@ -125,9 +115,9 @@ One row per forecast day *t0* and horizon *h*. Each row stores **two dates**, th
 
 **Data quality (review point A2)**
 
-- `jump_flag` in the label table marks implausible daily changes, meaning more than 2.5 kg in April to July, more than 1.0 kg in the rest of the year. Real flow days reach about 1.7 kg. Larger changes come from snow load, frost or faulty scales. HiveWatch's filter (`filtered=true`) removes beekeeper interventions per scale, but not weather on the scale, so the flag catches what is left in the regional mean. In 2019 to 2026, 56 of 2813 days are flagged, none of them in the flow season (21 in January 2021 alone). Flagged days are removed from `label_clean`, the momentum and the climatology.
-- **How HiveWatch averages.** HiveWatch sums the daily increases of all scales and divides them by the number of scales. A scale that joins or stops sending therefore does not shift the average. Scales that weigh less than 15 kg are left out. HiveWatch confirmed this by e-mail.
-- `n_scales` is the number of scales in the region, read daily from `public/region/11` (`nofScales`, 364 on 17.10.2026) into `quality/n_scales.parquet`. HiveWatch keeps no history, so the series starts on the first polling day. For the years before, HiveWatch estimates about 50 scales in 2019 and a linear rise to 364 in 2026.
+- `jump_flag` marks implausible daily changes (more than 2.5 kg in April to July, 1.0 kg otherwise), mostly snow load or faulty scales that HiveWatch's intervention filter does not catch. 56 of 2813 days since 2019 are flagged, none in the flow season. They are removed from `label_clean`, the momentum and the climatology.
+- HiveWatch averages the daily increases over all scales above 15 kg, so a scale that joins or stops does not shift the average (confirmed by e-mail).
+- `n_scales`, the number of scales in the region, is stored daily from the first polling day on (364 on 17.10.2026). For the years before, HiveWatch estimates a linear rise from about 50 in 2019.
 
 **Leakage controls**
 
@@ -359,8 +349,8 @@ Tests, lint and format check run without network in CI on every push. Fake APIs 
 | [`test_quality.py`](tests/test_quality.py) | Missing-label shares and label changes from as-of snapshots |
 | [`test_store.py`](tests/test_store.py) | Written files and the dataset card go up in one commit, files already on the Hub are skipped, local mode never uploads |
 | [`test_pipeline.py`](tests/test_pipeline.py) | The whole pipeline. Store layout, an incomplete run is skipped, a rerun changes nothing, the as-of archive holds daily labels only. A failed scale count leaves an empty value. A missing label of t0−2 is flagged, the features are still written and the job exits with an error. The run uploads what it has even if HiveWatch fails |
-| [`test_training.py`](tests/test_training.py) | Join on `target_date` with final labels only, the pinned revision, CV folds never share a target and keep issue dates whole, all predictors scored on the same rows, every branch of the gate, the refusal of a champion that saw the holdout. Both protocols end to end against a local MLflow store with the real registry code. The alias follows the gate, a second evaluation never replaces the champion, a retrain without champion stops, two fits give the same predictions. Only a missing model or alias counts as no champion, a server error is raised, one run holds at most one model. A replay sees only what was final on its day and never touches the registry, and the bootstrap resamples whole issue dates |
-| [`test_inference.py`](tests/test_inference.py) | A forecast carries model version, revision and both baselines. Input checks, the backfill stays out of sample, live MAE on final labels and the same rows only, drift warning on a shifted window, page status ok, stale and polling ended, the daily run end to end, the feature pipeline stops after the polling end, the smoke test accepts only this build, the rollback, the inference and registry CLI against a local MLflow store |
+| [`test_training.py`](tests/test_training.py) | Join on `target_date` with final labels only, the pinned revision, CV folds without shared targets, all predictors on the same rows, every branch of the gate incl. the noise rule, both protocols end to end against a local MLflow store, the alias follows the gate, reproducible fits, the replay cut and that a replay never touches the registry, the block bootstrap |
+| [`test_inference.py`](tests/test_inference.py) | A forecast carries version, revision and both baselines, input checks, the backfill stays out of sample, live MAE on final labels only, the drift warning, page status ok, stale and polling ended, the daily run end to end, the smoke test accepts only this build, the rollback, the CLIs against a local MLflow store |
 
 ## Repository layout
 
@@ -404,4 +394,3 @@ Milestones are tagged in Git (`ms2`, `ms3`, `ms4`).
 
 - **Hive data.** HiveWatch ([www.hivewatch.ch](https://www.hivewatch.ch)), regional averages of the BienenSchweiz scale network ([bienen.ch](https://bienen.ch)), used with permission of 19.10.2026.
 - **Weather forecasts.** [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0), ECMWF IFS HRES.
-- **Fallback hive data.** TrachtNet Deutschland (DLR Rheinland-Pfalz, LWG Bayern).
