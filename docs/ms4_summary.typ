@@ -31,11 +31,11 @@
   - Every deploy is checked. After the upload the job polls the live `health.json` until it shows the deploy id and model version of this build, otherwise it fails.
   - Drift as a shift of the mean, not PSI. On 28 daily values the PSI was above 0.25 in almost every week of 2026, so it would always warn. The shift compares the last 28 days with the same days in the training years and passes one standard deviation only in clearly unusual weeks, such as the hot July of 2026. Neither drift nor the live error triggers a retrain, the weekly retrain with its gate decides.
   - The live error would be empty for weeks, because a day is final only two days later. So the first champion, trained up to 2025, forecast all of 2026 once. These rows are out of sample and shown as `backfill`, apart from the live rows.
-  - Every scheduled run is started by cron-job.org, now also the weekly retrain, because GitHub started the first scheduled retrain 13 hours late. A GitHub watchdog at noon catches a missed daily trigger (E3).
-  - Rollback is two commands, `set-champion vN` in the registry and a new run of the inference workflow. Tested on 09.12.2026, from v1 to v4 and back, each live within two minutes.
+  - Both scheduled pipelines are started by cron-job.org, now also the weekly retrain, because GitHub started the first scheduled retrain 13 hours late. A GitHub watchdog at noon catches a missed daily trigger (E3).
+  - Rollback is two commands, `set-champion vN` in the registry and a new run of the inference workflow. Tested on 09.12.2026, from v1 to v4 and back.
 - *What it cost:*
   - The live weeks fall into winter, where the error is small for every model and says little about the flow season. The backfill over 2026 covers the season.
-  - DagsHub winds down its platform in February 2027. Keeping it until the grading is agreed with the lecturer, and all runs, the registry and every model version are exported as a backup.
+  - DagsHub winds down its platform in February 2027. Keeping it until the grading is agreed with the lecturer, and all runs, the registry and every model version are exported as a backup. If it closes before 12.02.2027, the page keeps the last forecast.
   - HiveWatch allows polling until 12.02.2027, extended from 10.01.2027 for the grading. After that the page keeps the last forecast with the status `polling_ended`.
 - *Look at first.* The live page and its `health.json`, `src/nectarflow/inference/run.py`, `.github/workflows/inference.yml`, the replay table in the README (A1), `tests/test_inference.py`.
 
@@ -56,15 +56,15 @@ All labels are from the MS3 editorial summary, which covers every point of both 
 ]
 
 #entry("A2", "The served model never sees 2026 (also B2)", "Changed", "59d8e92, README.md")[
-  The replay gives the number. A challenger that knows the first half of 2026 brings no measurable gain over v1 (−0.001 kg/day in both replays), so the live system keeps v1, as the README says. The refit on all data after the gate proposed in B2 is rejected. The served model is the one the gate measured, and a refit would have seen seven of the eight holdout weeks of the next weekly run, so `check_unseen()` would stop the gate for eight weeks.
+  The replay gives the number. A challenger that knows 2026 up to May or August brings no measurable gain over v1 (−0.001 kg/day in both replays), so the live system keeps v1, as the README says. The refit on all data after the gate proposed in B2 is rejected. The served model is the one the gate measured, and a refit would have seen seven of the eight holdout weeks of the next weekly run, so `check_unseen()` would stop the gate for eight weeks.
 ]
 
 #entry("A3", "The 0.01 kg/day margin may be inside the noise", "Changed", "e13ae00, training/gate.py")[
-  Confirmed for the flow peak. Every retrain bootstraps the gain over blocks of seven issue dates, since the horizons of a day share one weather run and neighbouring days share the week's weather. The 95 % intervals are −0.010 to +0.011 (15.07.) and −0.004 to +0.002 (30.09.). In July 0.01 lies inside, so the gate now also needs the lower end of the interval above zero. The margin stays as the minimum size of a gain.
+  Confirmed for the flow peak. Every retrain bootstraps the gain over blocks of seven issue dates, since the horizons of a day share one weather run and neighbouring days share the week's weather. The 95 % intervals are −0.010 to +0.011 (15.07.) and −0.004 to +0.002 (30.09.). In July 0.01 lies inside, so the gate now also needs the lower end of the interval above zero. A higher fixed margin would block the calm autumn, while the interval scales with the noise of the season. The margin stays as the minimum size of a gain. With eight blocks the interval covers somewhat less than 95 %.
 ]
 
-#entry("E3", "One external trigger for the daily feature run", "Changed", "9263479, features/watchdog.py")[
-  A GitHub cron at 12:00 UTC checks that today's features are on the Hub. If not, it starts the daily run and fails, so the missed trigger is reported by mail. It never starts the run after 20:00 Zurich time, so a late run cannot end after midnight, which was the reason the old GitHub fallback was removed.
+#entry("E3", "One external trigger for the daily feature run", "Changed", "9263479, 50e6c39, features/watchdog.py")[
+  A GitHub cron at 12:00 UTC checks that today's features are on the Hub. If not, and no daily run is still queued or running, it starts the daily run and fails, so the missed trigger is reported by mail. It never starts the run after 20:00 Zurich time, so a late run cannot end after midnight, which was the reason the old GitHub fallback was removed.
 ]
 
 #entry("E4", "Momentum features", "Changed", "03bc0a9, README.md")[
