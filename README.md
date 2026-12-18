@@ -2,7 +2,7 @@
 
 > 10-day forecast of the daily net hive-weight change for the Central-Swiss pre-Alps (HiveWatch region *Nordalpen*), built as a live FTI system for HSLU I.BA_MLOPS HS26.
 
-<!-- TODO MS4 video pitch link goes here (first line of README) -->
+**Video pitch:** submitted as a file in the ILIAS assignment "MS4 Submission". It is not published for privacy reasons, as agreed with the lecturers.
 
 | | |
 |---|---|
