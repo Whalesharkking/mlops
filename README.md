@@ -182,12 +182,14 @@ The training pipeline reads the feature store at one pinned dataset revision, tr
 
 **Replay on real data (MS3 review A1).** No weekly run can promote within the project, so `--as-of <day>` replays the weekly run of a past day. It cuts the data to what was known on that day: issue dates up to the day and only targets that were final then, two days before. A cut on the issue date alone would keep labels from the future. A replay registers nothing and leaves the champion alias alone, it logs the gate decision, the holdout table and the model with the MLflow run.
 
-| Replay as of | Holdout (issue dates) | Season rows | Challenger | Champion v1 | Gain, 95 % interval | Gate |
-|---|---|---|---|---|---|---|
-| 15.07.2026 | 19.05. to 13.07. | 495 | 0.302 | 0.301 | −0.001 (−0.006 to +0.004) | refused, not 0.01 better |
-| 30.09.2026 | 04.08. to 28.09. | 505 | 0.083 | 0.082 | −0.001 (−0.002 to +0.001) | refused, not 0.01 better |
+| Replay as of | Holdout (issue dates) | Season rows | Persistence | Climatology | Challenger | Champion v1 | Gain, 95 % interval | Gate |
+|---|---|---|---|---|---|---|---|---|
+| 15.07.2026 | 19.05. to 13.07. | 495 | 0.599 | 0.462 | 0.302 | 0.301 | −0.001 (−0.006 to +0.004) | refused, not 0.01 better |
+| 30.09.2026 | 04.08. to 28.09. | 505 | 0.122 | 0.104 | 0.083 | 0.082 | −0.001 (−0.002 to +0.001) | refused, not 0.01 better |
 
-The challenger is trained on everything up to ten days before its holdout, so it knows the first half of 2026. It is not better than v1, which was trained up to 2025. A refit on 2026 gains nothing, so the live system keeps v1 (review A2). The gain is bootstrapped over issue dates, because the ten horizons of one day share one weather run (review A3). Both intervals stay below the margin of 0.01 kg/day, so the margin is above the noise and stays. Neighbouring days are correlated as well, so the intervals are rather too narrow. The gate does not refit on all data after a promotion. The served model is the one the gate measured, and a refit would have seen seven of the eight holdout weeks of the next weekly run.
+Season MAE in kg/day, replayed on dataset revision `cae98fa`.
+
+The challenger is trained on everything up to ten days before its holdout, so it knows the first half of 2026. It is not better than v1, which was trained up to 2025. A refit on 2026 brings no measurable gain, so the live system keeps v1 (review A2). The gain is bootstrapped over issue dates, because the ten horizons of one day share one weather run (review A3). Both intervals stay below the margin of 0.01 kg/day, so the margin is above the noise and stays. Neighbouring days are correlated as well, so the intervals are rather too narrow. The gate does not refit on all data after a promotion. The served model is the one the gate measured, and a refit would have seen seven of the eight holdout weeks of the next weekly run.
 
 **Model artifact.** `model.txt` (LightGBM) and `model.json` with the feature columns, both targets, the training period, `train_end`, the dataset revision, the Git commit, the parameters and the scores. The inference pipeline (MS4) checks its input columns against this list.
 
@@ -197,9 +199,9 @@ The challenger is trained on everything up to ten days before its holdout, so it
 
 - The model is trained on `label_clean` and evaluated on the raw `label`, so a flagged day still counts as an error.
 - LightGBM uses the L1 objective (the metric is MAE), a fixed seed and deterministic mode. Two runs on the same revision give the same model.
-- Almost all of the gain over climatology comes from the weather forecast. `--mode ablation` retrains with the frozen config without each feature group. Without the weather the model reaches 0.249 (season 0.285), the level of climatology. Without the momentum it stays at 0.209. The momentum stays in the model all the same (review E4). The champion is trained with it, a model without it could not pass the gate before the code freeze, persistence needs `mom_1d` anyway, and one test year is little evidence for dropping it.
+- Almost all of the gain over climatology comes from the weather forecast. `--mode ablation` retrains with the frozen config without each feature group. Without the weather the model reaches 0.249 (season 0.285), the level of climatology. Without the momentum it stays at 0.209. The momentum stays in the model all the same (MS3 review E4). The champion is trained with it, a model without it could not pass the gate before the code freeze, and one test year is little evidence for dropping it.
 - The season window is March to September, not April to July as in the proposal. The gate needs the same window for its rule, and April to July would leave out March, August and September.
-- `n_scales` is not a feature, because it would be a linear guess in training and a real count in serving. As a sample weight it made the CV worse (MAE 0.188 instead of 0.184), so it is not used (review point E4).
+- `n_scales` is not a feature, because it would be a linear guess in training and a real count in serving. As a sample weight it made the CV worse (MAE 0.188 instead of 0.184), so it is not used (MS2 review E4).
 
 **Result** (MLflow run `train-eval` of 29.11.2026, dataset revision `b3cb43f`, test on issue dates 01.01. to 27.11.2026, MAE in kg/day)
 
@@ -219,7 +221,7 @@ After every daily feature run the inference pipeline forecasts the next ten days
 | Step | Module | What it does |
 |---|---|---|
 | Forecast | [`predict.py`](src/nectarflow/inference/predict.py) | Loads the model with alias `champion` from the MLflow registry and today's ten feature rows from the newest dataset revision. Checks that all model columns are there, that h = 1…10 is complete and that the weather values are plausible. Stores the forecast with both baselines, model version, data revision and time |
-| Monitor | [`monitor.py`](src/nectarflow/inference/monitor.py) | Live MAE per model version on forecasts whose day is final, next to both baselines on the same rows (one value is one day at one horizon). Drift per weather input and for the label, and the number of scales reporting (MS3 review E4) |
+| Monitor | [`monitor.py`](src/nectarflow/inference/monitor.py) | Live MAE per model version on forecasts whose day is final, next to both baselines on the same rows (one value is one day at one horizon). Drift per weather input and for the label, and the number of scales reporting (MS2 review E4) |
 | Page | [`site.py`](src/nectarflow/inference/site.py) | Writes `index.html`, `health.json`, `predictions.json` and `monitoring.json`. The page shows the next ten days with the typical error, and the last 30 measured days next to the forecast made that morning. It follows the light or dark setting of the viewer's system |
 | Deploy | [`deploy.py`](src/nectarflow/inference/deploy.py) | Uploads the folder to the Static Space in one commit, then polls the live `health.json` until it shows this deploy id and model version, otherwise the job fails |
 
@@ -242,7 +244,7 @@ gh workflow run inference.yml                                     # forecast and
 
 Tested on 09.12.2026. `set-champion v4` and a new run put v4 live (deploy `48313338839-1`), then `set-champion v1` and another run brought v1 back (deploy `48313633917-1`). Both deploys passed the smoke test.
 
-**After the project.** HiveWatch allows polling until 12.02.2027 (`POLLING_END`), after the grading. From then on the feature pipeline does nothing, and the inference writes nothing to the store or to MLflow. It only rebuilds the page with the last forecast and the status `polling_ended`. HiveWatch allows the page to stay online. Forecasts are scored as long as labels arrive. A day is measured two days later, so the live error covers target days up to two days before the last poll, and the forecasts for later days stay unscored. The evaluation of the live system is the backfill over 2026 plus the live weeks from December to February. After the last poll the inference is started once by hand, so the page switches to `polling_ended`. No result on 2027 is used to choose or tune a model, 2027 is only monitored (review E5).
+**After the project.** HiveWatch allows polling until 12.02.2027 (`POLLING_END`), after the grading. From then on the feature pipeline does nothing, and the inference writes nothing to the store or to MLflow. It only rebuilds the page with the last forecast and the status `polling_ended`. HiveWatch allows the page to stay online. Forecasts are scored as long as labels arrive. A day is measured two days later, so the live error covers target days up to two days before the last poll, and the forecasts for later days stay unscored. The evaluation of the live system is the backfill over 2026 plus the live weeks from December to February. After the last poll the inference is started once by hand, so the page switches to `polling_ended`. The live window runs from the first live forecast (04.12.2026) to the last poll. It is only monitored against both baselines and never used to choose or tune a model (review E5).
 
 ## Run it
 

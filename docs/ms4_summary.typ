@@ -24,7 +24,7 @@
 = What changed since MS3
 
 - *What works now.* Every morning after the feature pipeline, the inference pipeline loads the model with the alias `champion` from the MLflow registry, forecasts the next ten days next to both baselines, keeps the forecast in the feature store and publishes a page on a Hugging Face Static Space. All three FTI pipelines are scheduled, so the page is updated without my laptop.
-- *Observability.* Every forecast carries the model version, the dataset revision and the time, in the page, in `health.json` and in the store. Each inference run is logged to MLflow, so the deployed version, the live error and the drift form a time series. The live error compares the model with both baselines on days that are measured and final. The number of scales reporting is kept as a monitoring signal, as promised for MS3 review E4.
+- *Observability.* Every forecast carries the model version, the dataset revision and the time, in the page, in `health.json` and in the store. Each inference run is logged to MLflow, so the deployed version, the live error and the drift form a time series. The live error compares the model with both baselines on days that are measured and final. The number of scales reporting is kept as a monitoring signal, as promised in the MS3 summary (MS2 review E4).
 - *Key decisions:*
   - Batch serving. The features change once a day, so a server that predicts on request would add nothing. The page is static HTML rendered by the pipeline, with no cold start and no JavaScript.
   - A Static Space instead of the Gradio Space from the proposal. Gradio and Docker Spaces now need a paid plan, Static Spaces are free and are served without compute. CI builds and tests the Docker image, the page needs none. The whole system runs on free plans.
@@ -52,11 +52,11 @@ All labels are from the MS3 editorial summary, which covers every point of both 
 ]
 
 #entry("A1", "The promotion path never runs on real data (also B1)", "Changed", "59d8e92, training/train.py")[
-  `--mode retrain --as-of <day>` replays a past weekly run. It cuts to issue dates up to the day *and* to targets that were final then, two days before. A cut on the issue date alone, as suggested, would keep labels from the future in the holdout. A replay registers nothing and logs the decision and the model with the run. For 15.07.2026 (495 season rows) and 30.09.2026 (505) every season rule passed, both baselines were beaten and the gate refused on the champion rule. The challenger reached 0.302 and 0.083 against 0.301 and 0.082 for v1.
+  `--mode retrain --as-of <day>` replays a past weekly run. It cuts to issue dates up to the day *and* to targets that were final then, two days before. A cut on the issue date alone, as suggested, would keep labels from the future in the holdout. A replay registers nothing and logs the decision and the model with the run. Replayed on dataset revision `cae98fa`, for 15.07.2026 (495 season rows) and 30.09.2026 (505) every season rule passed, both baselines were beaten and the gate refused on the champion rule. The challenger reached 0.302 and 0.083 against 0.301 and 0.082 for v1.
 ]
 
 #entry("A2", "The served model never sees 2026 (also B2)", "Changed", "59d8e92, README.md")[
-  The replay gives the number. A challenger that knows the first half of 2026 is not better than v1 (gain −0.001 kg/day in both replays), so the live system keeps v1, as the README and the pitch say. No refit on all data after the gate (B2, rejected). The served model is the one the gate measured, and a refit would have seen seven of the eight holdout weeks of the next weekly run, so `check_unseen()` would stop the gate for eight weeks.
+  The replay gives the number. A challenger that knows the first half of 2026 brings no measurable gain over v1 (−0.001 kg/day in both replays), so the live system keeps v1, as the README says. The refit on all data after the gate proposed in B2 is rejected. The served model is the one the gate measured, and a refit would have seen seven of the eight holdout weeks of the next weekly run, so `check_unseen()` would stop the gate for eight weeks.
 ]
 
 #entry("A3", "The 0.01 kg/day margin may be inside the noise", "Changed", "59d8e92, training/evaluate.py")[
@@ -67,10 +67,10 @@ All labels are from the MS3 editorial summary, which covers every point of both 
   A GitHub cron at 12:00 UTC checks that today's features are on the Hub. If not, it starts the daily run and fails, so the missed trigger is reported by mail. It never starts the run after 20:00 Zurich time, so a late run cannot end after midnight, which was the reason the old GitHub fallback was removed.
 ]
 
-#entry("E4", "Momentum features", "Rejected", "03bc0a9, README.md")[
-  Kept. The champion is trained with them, a model without them could not pass the gate before the freeze, persistence needs `mom_1d` anyway, and one test year is little evidence for dropping them.
+#entry("E4", "Momentum features", "Changed", "03bc0a9, README.md")[
+  Decided to keep them. The champion is trained with them, a model without them could not pass the gate before the freeze, and one test year is little evidence for dropping them.
 ]
 
 #entry("E5", "Test window", "Changed", "03bc0a9, README.md")[
-  No result on 2027 is reported or used to choose a model, 2027 is only monitored live. The replays reuse 2026, on which v1 was already tested, so they show the gate, not a new test score.
+  There is no test on 2027. The live window, from the first live forecast on 04.12.2026 to the last poll, is only monitored against both baselines and never used to choose or tune a model. The replays reuse 2026, on which v1 was already tested, so they show the gate, not a new test score.
 ]
