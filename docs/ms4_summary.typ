@@ -21,8 +21,6 @@
   #text(size: 9.5pt)[Elias Christen · I.BA_MLOPS HS26 · #link("https://github.com/Whalesharkking/mlops") · tag `ms4` · live at #link("https://whalesharkking-nectarflow.static.hf.space")[whalesharkking-nectarflow.static.hf.space]]
 ]
 
-// DRAFT. Before the deadline: video link, MS3 review responses (from 10.12.), commit hashes, live numbers.
-
 = What changed since MS3
 
 - *What works now.* Every morning after the feature pipeline, the inference pipeline loads the model with the alias `champion` from the MLflow registry, forecasts the next ten days next to both baselines, keeps the forecast in the feature store and publishes a page on a Hugging Face Static Space. All three FTI pipelines are scheduled, so the page is updated without my laptop.
@@ -33,15 +31,46 @@
   - Every deploy is checked. After the upload the job polls the live `health.json` until it shows the deploy id and model version of this build, otherwise it fails.
   - Drift as a shift of the mean, not PSI. On 28 daily values the PSI was above 0.25 in almost every week of 2026, so it would always warn. The shift compares the last 28 days with the same days in the training years and passes one standard deviation only in clearly unusual weeks, such as the hot July of 2026. Neither drift nor the live error triggers a retrain, the weekly retrain with its gate decides.
   - The live error would be empty for weeks, because a day is final only two days later. So the first champion, trained up to 2025, forecast all of 2026 once. These rows are out of sample and shown as `backfill`, apart from the live rows.
-  - Every scheduled run is started by cron-job.org, now also the weekly retrain. GitHub started the first scheduled retrain 13 hours late.
+  - Every scheduled run is started by cron-job.org, now also the weekly retrain, because GitHub started the first scheduled retrain 13 hours late. A GitHub watchdog at noon catches a missed daily trigger (E3).
   - Rollback is two commands, `set-champion vN` in the registry and a new run of the inference workflow. Tested on 09.12.2026, from v1 to v4 and back, each live within two minutes.
 - *What it cost:*
   - The live weeks fall into winter, where the error is small for every model and says little about the flow season. The backfill over 2026 covers the season.
   - DagsHub winds down its platform in February 2027. Keeping it until the grading is agreed with the lecturer, and all runs, the registry and every model version are exported as a backup.
   - HiveWatch allows polling until 12.02.2027, extended from 10.01.2027 for the grading. After that the page keeps the last forecast with the status `polling_ended`.
-- *Look at first.* The live page and its `health.json`, `src/nectarflow/inference/run.py`, `.github/workflows/inference.yml`, `tests/test_inference.py`.
+- *Look at first.* The live page and its `health.json`, `src/nectarflow/inference/run.py`, `.github/workflows/inference.yml`, the replay table in the README (A1), `tests/test_inference.py`.
 
 = Response to MS3 reviews
 
-// Fill in from 10.12.2026: one entry per label of the editorial summary, with status and commit.
-The MS3 reviews are due on 10.12.2026. Every point will be answered here with its label, status and commit.
+All labels are from the MS3 editorial summary, which covers every point of both reviews. The editorial reviewed tag `ms3`, before the inference pipeline existed.
+
+#entry("E1", "What the live system serves when polling stops", "Changed", "117e2f5, 03bc0a9, README.md")[
+  HiveWatch extended the permission to 12.02.2027, after the grading. From then on the feature pipeline stops, the inference writes nothing more and the page keeps the last forecast with its date and the status `polling_ended`. A day is measured two days later, so the live error covers targets up to two days before the last poll and later forecasts stay unscored. The live system is judged on the backfill over 2026 plus the live weeks from December to February. This is in the README, section "After the project".
+]
+
+#entry("E2", "No inference path yet", "Changed", "ea247a2, b2cb4d1, inference/run.py")[
+  The daily inference loads `nectarflow-forecast@champion`, checks the input against the stored `feature_columns` and plausible ranges, and stores every forecast with model version, model commit, dataset revision and time. The dataset revision is logged, not checked against the training revision, because serving is meant to read newer data than training did.
+]
+
+#entry("A1", "The promotion path never runs on real data (also B1)", "Changed", "59d8e92, training/train.py")[
+  `--mode retrain --as-of <day>` replays a past weekly run. It cuts to issue dates up to the day *and* to targets that were final then, two days before. A cut on the issue date alone, as suggested, would keep labels from the future in the holdout. A replay registers nothing and logs the decision and the model with the run. For 15.07.2026 (495 season rows) and 30.09.2026 (505) every season rule passed, both baselines were beaten and the gate refused on the champion rule. The challenger reached 0.302 and 0.083 against 0.301 and 0.082 for v1.
+]
+
+#entry("A2", "The served model never sees 2026 (also B2)", "Changed", "59d8e92, README.md")[
+  The replay gives the number. A challenger that knows the first half of 2026 is not better than v1 (gain −0.001 kg/day in both replays), so the live system keeps v1, as the README and the pitch say. No refit on all data after the gate (B2, rejected). The served model is the one the gate measured, and a refit would have seen seven of the eight holdout weeks of the next weekly run, so `check_unseen()` would stop the gate for eight weeks.
+]
+
+#entry("A3", "The 0.01 kg/day margin may be inside the noise", "Changed", "59d8e92, training/evaluate.py")[
+  Every retrain now bootstraps the gain over whole issue dates, since the ten horizons of a day share one weather run. The 95 % intervals are −0.006 to +0.004 (15.07.) and −0.002 to +0.001 (30.09.). The margin lies above both, so it stays. Neighbouring days are correlated as well, so the intervals are rather too narrow.
+]
+
+#entry("E3", "One external trigger for the daily feature run", "Changed", "9263479, features/watchdog.py")[
+  A GitHub cron at 12:00 UTC checks that today's features are on the Hub. If not, it starts the daily run and fails, so the missed trigger is reported by mail. It never starts the run after 20:00 Zurich time, so a late run cannot end after midnight, which was the reason the old GitHub fallback was removed.
+]
+
+#entry("E4", "Momentum features", "Rejected", "03bc0a9, README.md")[
+  Kept. The champion is trained with them, a model without them could not pass the gate before the freeze, persistence needs `mom_1d` anyway, and one test year is little evidence for dropping them.
+]
+
+#entry("E5", "Test window", "Changed", "03bc0a9, README.md")[
+  No result on 2027 is reported or used to choose a model, 2027 is only monitored live. The replays reuse 2026, on which v1 was already tested, so they show the gate, not a new test score.
+]
