@@ -363,7 +363,8 @@ def run_retrain(
     first_holdout = cv.holdout_start(frame)
     train = frame[cv.train_mask(frame, first_holdout)]
     holdout = frame[frame["issue_date"] >= first_holdout]
-    _log_params({"mode": "retrain", "data_revision": revision, "holdout_start": str(first_holdout)})
+    mode = "replay" if replay else "retrain"
+    _log_params({"mode": mode, "data_revision": revision, "holdout_start": str(first_holdout)})
 
     # The first champion comes only from the evaluation protocol. A missing champion in the
     # weekly run is an error to look at, not a reason to promote on the baselines alone.
@@ -395,7 +396,7 @@ def run_retrain(
         booster,
         train,
         workdir / "model",
-        mode="retrain",
+        mode=mode,
         data_revision=revision,
         params=config.params,
         num_boost_round=config.num_boost_round,
@@ -444,7 +445,14 @@ def _finish(decision: gate.GateDecision, version: str, scores: dict, n_rows: int
     import mlflow
 
     verdict = "promoted to champion" if decision.promote else "not promoted"
-    log.info("registered %s, %s: %s", version, verdict, decision.reason)
+    if version == "replay":
+        log.info(
+            "replay, nothing registered, the gate would have %s: %s",
+            "promoted it" if decision.promote else "refused it",
+            decision.reason,
+        )
+    else:
+        log.info("registered %s, %s: %s", version, verdict, decision.reason)
     mlflow.set_tags(
         {"model_version": version, "promoted": str(decision.promote), "gate_reason": decision.reason}
     )
@@ -500,6 +508,9 @@ def main(argv: list[str] | None = None) -> int:
     log.info("dataset %s@%s", settings.hf_repo, revision)
     if args.as_of:
         frame = as_known_on(frame, args.as_of)
+        if frame.empty:
+            log.error("no data known on %s, the replay day is before the first issue date", args.as_of)
+            return 1
         log.info("replay as of %s: %d rows, nothing is registered", args.as_of, len(frame))
     if not tracked:
         print(f"Ablation on 2026, dataset revision {revision}, MAE in kg/day:")

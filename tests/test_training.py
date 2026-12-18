@@ -261,6 +261,11 @@ def test_gate_needs_the_gain_above_the_noise():
     assert not noisy.promote and "noise" in noisy.reason
 
 
+def test_gate_refuses_when_the_interval_is_unknown():
+    scores = {"challenger": 0.20, "persistence": 0.30, "climatology": 0.25}
+    assert not gate.decide(scores, GATE_MIN_ROWS, champion=0.22, gain_low=float("nan")).promote
+
+
 def test_gate_needs_both_baselines():
     scores = {"challenger": 0.20, "persistence": 0.19, "climatology": 0.25}
     decision = gate.decide(scores, GATE_MIN_ROWS, champion=0.30)
@@ -389,8 +394,14 @@ def test_bootstrap_gain_resamples_blocks_of_issue_dates():
 
 
 def test_as_of_must_be_a_past_day():
+    from datetime import datetime
+
+    from nectarflow.common.config import TZ
+
     with pytest.raises(SystemExit):
-        train.parse_args(["--mode", "retrain", "--as-of", "2999-01-01"])
+        train.parse_args(["--mode", "retrain", "--as-of", datetime.now(TZ).date().isoformat()])
+    yesterday = datetime.now(TZ).date() - timedelta(days=1)
+    assert train.parse_args(["--mode", "retrain", "--as-of", yesterday.isoformat()]).as_of == yesterday
 
 
 def test_replay_never_touches_the_registry(frame, store_root, tmp_path, tracking):
@@ -516,6 +527,13 @@ def cli_env(tmp_path, monkeypatch, store_root):
 
 def test_cli_refuses_to_track_without_a_server(cli_env):
     assert train.main(["--mode", "retrain"]) == 1  # never logs silently into a local folder in CI
+
+
+def test_cli_replay_before_the_first_issue_date_stops_cleanly(cli_env, tmp_path):
+    params = tmp_path / "model.json"
+    params.write_text(train.ModelConfig({"num_leaves": 7}, 20, False).to_json())
+    args = ["--mode", "retrain", "--offline", "--as-of", "2020-01-01", "--params", str(params)]
+    assert train.main(args) == 1
 
 
 def test_cli_offline_retrain_without_champion_fails_the_run(cli_env, tmp_path):

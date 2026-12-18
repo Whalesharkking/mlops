@@ -28,14 +28,24 @@ LATEST_START_HOUR = 20
 DAILY_WORKFLOW = "feature-daily.yml"
 
 
-def check(now: datetime, has_features: Callable[[date], bool], start_daily_run: Callable[[], None]) -> int:
-    """Exit code of the watchdog: 0 if today's features exist or polling has ended, else 1."""
+def check(
+    now: datetime,
+    has_features: Callable[[date], bool],
+    daily_run_active: Callable[[], bool],
+    start_daily_run: Callable[[], None],
+) -> int:
+    """Exit code of the watchdog: 0 if today's features exist, a daily run is still queued or
+    running, or polling has ended, else 1."""
     today = now.date()
     if today > POLLING_END:
         log.info("polling ended on %s, nothing to watch", POLLING_END)
         return 0
     if has_features(today):
         log.info("features of %s are in the store", today)
+        return 0
+    if daily_run_active():
+        # the daily run waits up to two hours for a complete weather run, it reports its own failure
+        log.info("no features for %s yet, but a daily run is queued or running", today)
         return 0
     if now.hour < LATEST_START_HOUR:
         start_daily_run()
@@ -53,21 +63,29 @@ def main() -> int:
         log.error("HF_DATASET_REPO, GITHUB_REPOSITORY and GITHUB_TOKEN are required")
         return 1
 
+    api = HfApi(token=settings.hf_token)
+    if not api.repo_exists(settings.hf_repo, repo_type="dataset"):
+        log.error("dataset %s not found, check HF_DATASET_REPO", settings.hf_repo)
+        return 1
+    actions = f"https://api.github.com/repos/{repo}/actions/workflows/{DAILY_WORKFLOW}"
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
+
     def has_features(day: date) -> bool:
-        return HfApi(token=settings.hf_token).file_exists(
-            settings.hf_repo, fs.features_path(day), repo_type="dataset"
-        )
+        return api.file_exists(settings.hf_repo, fs.features_path(day), repo_type="dataset")
+
+    def daily_run_active() -> bool:
+        for status in ("queued", "in_progress"):
+            resp = requests.get(f"{actions}/runs", headers=headers, params={"status": status}, timeout=30)
+            resp.raise_for_status()
+            if resp.json().get("total_count", 0):
+                return True
+        return False
 
     def start_daily_run() -> None:
-        resp = requests.post(
-            f"https://api.github.com/repos/{repo}/actions/workflows/{DAILY_WORKFLOW}/dispatches",
-            headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
-            json={"ref": "main"},
-            timeout=30,
-        )
+        resp = requests.post(f"{actions}/dispatches", headers=headers, json={"ref": "main"}, timeout=30)
         resp.raise_for_status()
 
-    return check(datetime.now(TZ), has_features, start_daily_run)
+    return check(datetime.now(TZ), has_features, daily_run_active, start_daily_run)
 
 
 if __name__ == "__main__":

@@ -8,9 +8,9 @@ from nectarflow.features import watchdog
 DAY = datetime(2026, 12, 18, 13, 0, tzinfo=TZ)
 
 
-def run(now, present):
+def run(now, present, active=False):
     started = []
-    code = watchdog.check(now, lambda day: present, lambda: started.append(True))
+    code = watchdog.check(now, lambda day: present, lambda: active, lambda: started.append(True))
     return code, bool(started)
 
 
@@ -29,3 +29,7 @@ def test_too_late_to_start_today_only_reports():
 def test_nothing_to_watch_after_the_polling_end():
     after = datetime.combine(POLLING_END + timedelta(days=1), DAY.time(), tzinfo=TZ)
     assert run(after, present=False) == (0, False)
+
+
+def test_a_queued_or_running_daily_run_is_not_started_twice():
+    assert run(DAY, present=False, active=True) == (0, False)
