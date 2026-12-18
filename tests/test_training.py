@@ -263,7 +263,8 @@ def test_gate_needs_the_gain_above_the_noise():
 
 def test_gate_refuses_when_the_interval_is_unknown():
     scores = {"challenger": 0.20, "persistence": 0.30, "climatology": 0.25}
-    assert not gate.decide(scores, GATE_MIN_ROWS, champion=0.22, gain_low=float("nan")).promote
+    unknown = gate.decide(scores, GATE_MIN_ROWS, champion=0.22, gain_low=float("nan"))
+    assert not unknown.promote and "unknown" in unknown.reason
 
 
 def test_gate_needs_both_baselines():

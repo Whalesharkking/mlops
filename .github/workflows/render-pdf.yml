@@ -7,6 +7,11 @@ on:
       - "docs/**"
       - ".github/workflows/render-pdf.yml"
 
+# two quick pushes to docs/ must not race with their bot commits
+concurrency:
+  group: render-pdf
+  cancel-in-progress: false
+
 permissions:
   contents: write
 

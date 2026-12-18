@@ -64,7 +64,7 @@ All labels are from the MS3 editorial summary, which covers every point of both 
 ]
 
 #entry("E3", "One external trigger for the daily feature run", "Rejected", "README.md")[
-  No GitHub cron as fallback. GitHub starts scheduled runs hours late, once 13 hours, which is why the runs moved to cron-job.org, and a late fallback could start the daily run at night before the day's weather run exists. A missed run is still reported. Both cron-job.org jobs notify when a call fails, for example on an expired token, GitHub mails when a started run fails, and the page shows the date of its forecast. A full outage of cron-job.org itself stays unreported, which I accept for a project of a few more weeks.
+  No GitHub cron as fallback. GitHub starts scheduled runs hours late, once 13 hours, which is why the runs moved to cron-job.org, and a late fallback could start the daily run at night before the day's weather run exists. A check alone that only fails would run on the same late cron, so it is dropped as well. A missed run is still reported. Both cron-job.org jobs notify when a call fails, for example on an expired token, GitHub mails when a started run fails, and the page shows the date of its forecast. A full outage of cron-job.org itself stays unreported, which I accept for a project of a few more weeks.
 ]
 
 #entry("E4", "Momentum features", "Changed", "03bc0a9, README.md")[

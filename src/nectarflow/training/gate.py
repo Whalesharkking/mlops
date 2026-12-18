@@ -67,6 +67,8 @@ def decide(
         return GateDecision(
             False, f"MAE {mae:.4f} is not {GATE_MIN_GAIN_KG} below the champion ({champion:.4f})"
         )
+    if gain_low is not None and gain_low != gain_low:  # NaN, no interval could be computed
+        return GateDecision(False, "the interval of the gain over the champion is unknown")
     if gain_low is not None and not gain_low > 0:
         return GateDecision(
             False,
