@@ -63,15 +63,19 @@ def success_criterion(table: pd.DataFrame, model: str) -> pd.Series:
     return rows[model] <= best * factor
 
 
+BOOTSTRAP_BLOCK_DAYS = 7
+
+
 def bootstrap_gain(
     frame: pd.DataFrame, champion: np.ndarray, challenger: np.ndarray, n: int = 2000, seed: int = 0
 ) -> tuple[float, float, float]:
     """How much better the challenger is than the champion on the gate rows, with a 95 % interval.
 
-    MS3 review A3. The ten horizons of one issue date share one weather run, so whole issue
-    dates are resampled, not rows. Neighbouring days are correlated as well, so the interval
-    is rather too narrow than too wide. Returns (gain, lower, upper) in kg/day, gain > 0
-    means the challenger has the lower season MAE.
+    MS3 review A3. The ten horizons of one issue date share one weather run, and neighbouring
+    days share the weather of the same week. So the samples are blocks of
+    BOOTSTRAP_BLOCK_DAYS consecutive issue dates (circular block bootstrap), never single
+    rows. Returns (gain, lower, upper) in kg/day, gain > 0 means the challenger has the
+    lower season MAE.
     """
     mask = scoring_mask(frame) & in_season(frame)
     if not mask.any():
@@ -80,12 +84,15 @@ def bootstrap_gain(
     diff = np.abs(np.asarray(champion, dtype=float)[mask] - y) - np.abs(
         np.asarray(challenger, dtype=float)[mask] - y
     )
-    per_day = pd.DataFrame({"issue": frame.loc[mask, "issue_date"].to_numpy(), "d": diff}).groupby("issue")[
-        "d"
-    ]
-    sums, counts = per_day.sum().to_numpy(), per_day.size().to_numpy()
+    if not np.isfinite(diff).all():
+        return float("nan"), float("nan"), float("nan")
+    days = pd.DataFrame({"issue": frame.loc[mask, "issue_date"].to_numpy(), "d": diff}).groupby("issue")["d"]
+    sums, counts = days.sum().to_numpy(), days.size().to_numpy()  # in issue-date order
+    m = len(sums)
+    blocks = -(-m // BOOTSTRAP_BLOCK_DAYS)
     rng = np.random.default_rng(seed)
-    picks = rng.integers(0, len(sums), size=(n, len(sums)))
+    starts = rng.integers(0, m, size=(n, blocks))
+    picks = ((starts[:, :, None] + np.arange(BOOTSTRAP_BLOCK_DAYS)) % m).reshape(n, -1)[:, :m]
     boot = sums[picks].sum(axis=1) / counts[picks].sum(axis=1)
     low, high = np.quantile(boot, [0.025, 0.975])
     return float(diff.mean()), float(low), float(high)

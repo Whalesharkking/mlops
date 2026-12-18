@@ -254,6 +254,13 @@ def test_ablation_reports_every_feature_group(frame, store_root):
     assert table.loc["without weather", "test_mae"] > table.loc["all features", "test_mae"]
 
 
+def test_gate_needs_the_gain_above_the_noise():
+    scores = {"challenger": 0.20, "persistence": 0.30, "climatology": 0.25}
+    assert gate.decide(scores, GATE_MIN_ROWS, champion=0.22, gain_low=0.005).promote
+    noisy = gate.decide(scores, GATE_MIN_ROWS, champion=0.22, gain_low=-0.001)
+    assert not noisy.promote and "noise" in noisy.reason
+
+
 def test_gate_needs_both_baselines():
     scores = {"challenger": 0.20, "persistence": 0.19, "climatology": 0.25}
     decision = gate.decide(scores, GATE_MIN_ROWS, champion=0.30)
@@ -358,24 +365,32 @@ def test_as_known_on_keeps_only_what_was_final_on_that_day(frame):
     )  # a cut on the issue date alone is not enough
 
 
-def test_bootstrap_gain_resamples_issue_dates():
-    issues = [date(2026, 6, 1) + timedelta(days=i) for i in range(40)]
+def test_bootstrap_gain_resamples_blocks_of_issue_dates():
+    issues = [date(2026, 6, 1) + timedelta(days=i) for i in range(56)]
     df = pd.DataFrame(
         {
             "issue_date": np.repeat(issues, 10),
             "target_date": np.repeat(issues, 10),
-            "h": np.tile(range(1, 11), 40),
+            "h": np.tile(range(1, 11), 56),
             "label": 0.0,
             "mom_1d": 0.0,
             "clim_target": 0.0,
         }
     )
     rng = np.random.default_rng(1)
-    noise = np.repeat(rng.normal(0, 0.05, 40), 10)  # the same error for all ten horizons of a day
-    gain, low, high = bootstrap_gain(df, champion=np.abs(noise) + 0.05, challenger=np.abs(noise))
-    assert gain == pytest.approx(0.05) and low <= gain <= high
-    same, low, high = bootstrap_gain(df, champion=noise, challenger=noise)
-    assert same == 0.0 and low == high == 0.0
+    day_gain = np.repeat(rng.normal(0.02, 0.05, 56), 10)  # one gain per day, shared by its ten horizons
+    gain, low, high = bootstrap_gain(df, champion=np.abs(day_gain), challenger=np.abs(day_gain) - day_gain)
+    assert gain == pytest.approx(day_gain.mean()) and low < gain < high
+    # rows of one day move together: the interval is as wide as for 56 values, not for 560
+    assert high - low > 2 * 1.96 * 0.05 / np.sqrt(56) * 0.7
+    same = bootstrap_gain(df, champion=np.ones(560), challenger=np.ones(560))
+    assert same == (0.0, 0.0, 0.0)
+    assert all(np.isnan(bootstrap_gain(df, champion=np.full(560, np.nan), challenger=np.ones(560))))
+
+
+def test_as_of_must_be_a_past_day():
+    with pytest.raises(SystemExit):
+        train.parse_args(["--mode", "retrain", "--as-of", "2999-01-01"])
 
 
 def test_replay_never_touches_the_registry(frame, store_root, tmp_path, tracking):

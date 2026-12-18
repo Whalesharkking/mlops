@@ -84,7 +84,9 @@ def as_known_on(frame: pd.DataFrame, day: date) -> pd.DataFrame:
 
     Cutting the issue date alone is not enough. The frame holds every label that is final
     today, so it would also keep targets up to ``day + 9`` whose labels did not exist on
-    ``day``. On ``day`` only targets up to ``day - FINAL_LAG_DAYS`` were final.
+    ``day``. On ``day`` only targets up to ``day - FINAL_LAG_DAYS`` were final. The label values
+    are today's. Labels hardly change once final (0 of 72 in the as-of archive), for the exact
+    values of that day pass the dataset revision of that day as well.
     """
     last_final = day - timedelta(days=FINAL_LAG_DAYS)
     return frame[(frame["issue_date"] <= day) & (frame["target_date"] <= last_final)]

@@ -26,7 +26,7 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import asdict, dataclass
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +42,7 @@ from nectarflow.common.config import (
     TEST_FIRST_ISSUE,
     TRAIN_LAST_ISSUE,
     TRAIN_TARGET,
+    TZ,
     WEATHER_FEATURES,
     Settings,
 )
@@ -356,7 +357,9 @@ def run_retrain(
     replay: bool = False,
 ) -> gate.GateDecision:
     """The weekly protocol. With ``replay`` (a past day, see ``--as-of``) the challenger is only
-    logged with its gate decision, nothing is registered and the champion alias stays."""
+    logged with its gate decision, nothing is registered and the champion alias stays. A replay
+    compares with today's champion. That is the champion of the replayed day as long as no
+    weekly run has promoted one, which is true for this project (v1 only)."""
     first_holdout = cv.holdout_start(frame)
     train = frame[cv.train_mask(frame, first_holdout)]
     holdout = frame[frame["issue_date"] >= first_holdout]
@@ -381,13 +384,13 @@ def run_retrain(
     _log_table("holdout_mae", table)
 
     scores, n_rows = gate_scores(holdout, preds)
-    decision = gate.decide(
-        scores, n_rows, champion=scores["champion"], holdout_end=holdout["issue_date"].max()
-    )
     # MS3 review A3: is the gain over the champion larger than the week-to-week noise?
     gain, low, high = bootstrap_gain(holdout, preds["champion"], preds["challenger"])
     print(f"Gain over the champion {gain:+.4f} kg/day, 95 % interval {low:+.4f} to {high:+.4f}")
     _log_metrics({"gain_vs_champion": gain, "gain_low": low, "gain_high": high})
+    decision = gate.decide(
+        scores, n_rows, champion=scores["champion"], holdout_end=holdout["issue_date"].max(), gain_low=low
+    )
     model_dir = save_model(
         booster,
         train,
@@ -469,6 +472,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     args = p.parse_args(argv)
     if args.as_of and args.mode != "retrain":
         p.error("--as-of works only with --mode retrain")
+    if args.as_of and args.as_of >= datetime.now(TZ).date():
+        p.error("--as-of must be a past day")
     return args
 
 
@@ -506,7 +511,7 @@ def main(argv: list[str] | None = None) -> int:
         mlflow.start_run(
             run_name=f"train-replay-{args.as_of}" if args.as_of else f"train-{args.mode}",
             tags={
-                "mode": args.mode,
+                "mode": "replay" if args.as_of else args.mode,
                 "dataset": settings.hf_repo,
                 "git_commit": git_commit(),
                 **({"replay_as_of": str(args.as_of)} if args.as_of else {}),
