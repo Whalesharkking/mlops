@@ -7,7 +7,7 @@
 | | |
 |---|---|
 | **Live page** | [whalesharkking-nectarflow.static.hf.space](https://whalesharkking-nectarflow.static.hf.space), status and deployed model in [`health.json`](https://whalesharkking-nectarflow.static.hf.space/health.json) |
-| **Milestone** | MS4, live system (due 10.01.2027). MS3 reviewers see tag `ms3` |
+| **Milestone** | MS4, live system (due 10.01.2027) |
 | **Proposal** | [docs/proposal.pdf](docs/proposal.pdf) |
 | **MS2 summary & review response** | [docs/ms2_summary.pdf](docs/ms2_summary.pdf) |
 | **MS3 summary & review response** | [docs/ms3_summary.pdf](docs/ms3_summary.pdf) |
@@ -189,7 +189,7 @@ The training pipeline reads the feature store at one pinned dataset revision, tr
 
 Season MAE in kg/day, replayed on dataset revision `822b93c` (18.12.2026) with the live champion v1.
 
-The challenger is trained on all targets before its holdout, so it knows 2026 up to 18.05. (July replay) and up to 03.08. (September replay). It is not better than v1, which was trained up to 2025. A refit on 2026 brings no measurable gain, so the live system keeps v1 (review A2). The gain is bootstrapped over blocks of seven issue dates, because the ten horizons of one day share one weather run and neighbouring days share the weather of the week (review A3). In September the interval is narrow and the margin of 0.01 kg/day lies above it. In the flow peak of July it reaches +0.011, so a gain of 0.01 can still be chance there. The gate therefore also needs the lower end of the interval above zero, which asks for a clear gain in a noisy summer and a small one in a calm autumn. A higher fixed margin would instead block the calm autumn, where the whole season MAE is about 0.08. The margin stays as the minimum size of a gain. With only eight blocks per holdout the interval covers less than 95 %. In a simulation with no true gain it held zero in 80 to 92 % of the runs, the less the more neighbouring days are correlated. So the rule is a minimum, not a strict test. The gate does not refit on all data after a promotion. The served model is the one the gate measured, and a refit would have seen seven of the eight holdout weeks of the next weekly run.
+The challenger knows 2026 up to 18.05. (July replay) and 03.08. (September replay) and is not better than v1, so the live system keeps v1 (review A2). The gain is bootstrapped over blocks of seven issue dates. In July its interval reaches +0.011, so a gain of 0.01 can still be chance, and the gate now also needs the lower end of the interval above zero (review A3). The reasons, also against a refit after the gate, are in the [MS4 summary](docs/ms4_summary.pdf).
 
 **Model artifact.** `model.txt` (LightGBM) and `model.json` with the feature columns, both targets, the training period, `train_end`, the dataset revision, the Git commit, the parameters and the scores. The inference pipeline (MS4) checks its input columns against this list.
 
@@ -225,7 +225,7 @@ After every daily feature run the inference pipeline forecasts the next ten days
 | Page | [`site.py`](src/nectarflow/inference/site.py) | Writes `index.html`, `health.json`, `predictions.json` and `monitoring.json`. The page shows the next ten days with the typical error, and the last 30 measured days next to the forecast made that morning. It follows the light or dark setting of the viewer's system |
 | Deploy | [`deploy.py`](src/nectarflow/inference/deploy.py) | Uploads the folder to the Static Space in one commit, then polls the live `health.json` until it shows this deploy id and model version, otherwise the job fails |
 
-**Serving shape: batch.** The features change once a day, so the forecast does too. A server that predicts on request would compute the same ten numbers again for every visitor. The pipeline computes them once and the page is static HTML, rendered with the data, with an inline SVG chart and no JavaScript. A Static Space is served without compute, so it has no cold start and answers the first request after a night without visitors at once.
+**Serving shape: batch.** The forecast changes once a day, so the pipeline computes it once and the page is static HTML with an inline SVG chart and no JavaScript. A Static Space is served without compute, so it has no cold start.
 
 **Health.** [`health.json`](https://whalesharkking-nectarflow.static.hf.space/health.json) holds `status` (`ok`, `stale` or `polling_ended`), `model_version`, `model_git_commit`, `feature_time` (issue date of the forecast), `predicted_at`, `data_revision`, `code_commit` and `deploy_id`. The page shows the status with the prediction time in its header, and the model version, its commit, the data revision and the deploy id in its footer. Every inference run is also logged to MLflow (experiment `nectarflow-inference`) with the deployed version, the live MAE and the drift values, so they form a time series.
 
@@ -233,7 +233,7 @@ After every daily feature run the inference pipeline forecasts the next ten days
 
 **Live error.** The first champion was trained up to 2025. Its forecasts for 2026 were made once afterwards (`--backfill`) and are out of sample. They are shown as `backfill`, apart from the forecasts made live each day, so the live error is not empty in the first weeks.
 
-**Drift.** For each weather input and the label, the mean of the last 28 days is compared with the same calendar days in the champion's training years, in standard deviations. The weather inputs show covariate shift and the label shows label shift, while concept drift (the same weather bringing a different gain) shows only as a rising live MAE. Above 0.5 is shown as `watch`, above 1 as `warning`. PSI was tried first, but on 28 daily values it was above 0.25 in almost every week of 2026, so it would always warn. Neither drift nor the live error triggers a retrain. 28 days are few, a day is final only two days later, and the weekly retrain with its gate decides on new models.
+**Drift.** For each weather input and the label, the mean of the last 28 days is compared with the same calendar days in the champion's training years, in standard deviations. The weather inputs show covariate shift and the label shows label shift, while concept drift (the same weather bringing a different gain) shows only as a rising live MAE. Above 0.5 is shown as `watch`, above 1 as `warning`. Drift does not trigger a retrain, the weekly retrain with its gate decides on new models.
 
 **Rollback in two commands.**
 
@@ -244,7 +244,7 @@ gh workflow run inference.yml                                     # forecast and
 
 Tested on 09.12.2026. `set-champion v4` and a new run put v4 live (deploy `48313338839-1`), then `set-champion v1` and another run brought v1 back (deploy `48313633917-1`). Both deploys passed the smoke test.
 
-**After the project.** HiveWatch allows polling until 12.02.2027 (`POLLING_END`), after the grading. From then on the feature pipeline does nothing, and the inference writes nothing to the store or to MLflow. It only rebuilds the page with the last forecast and the status `polling_ended`. HiveWatch allows the page to stay online. Forecasts are scored as long as labels arrive. A day is measured two days later, so the live error covers target days up to two days before the last poll, and the forecasts for later days stay unscored. The evaluation of the live system is the backfill over 2026 plus the live weeks from December to February. After the last poll the inference is started once by hand, so the page switches to `polling_ended`. The live window runs from the first live forecast (04.12.2026) to the last poll. It is only monitored against both baselines and never used to choose or tune a model (review E5).
+**After the project.** HiveWatch allows polling until 12.02.2027 (`POLLING_END`), after the grading. Then the feature pipeline stops and the inference writes nothing more. One last inference run, started by hand, switches the page to the last forecast with the status `polling_ended`, and HiveWatch allows the page to stay online. A day is measured two days later, so the live error covers target days up to two days before the last poll, and the live system is judged on the backfill over 2026 plus the live weeks from December to February.
 
 ## Run it
 
@@ -339,7 +339,7 @@ The token is stored only at cron-job.org and is the same for both jobs. To set t
 3. Add the headers `Authorization: Bearer <token>`, `Accept: application/vnd.github+json` and the body `{"ref": "main"}`.
 4. Run each job once by hand and check that a run appears in the Actions tab.
 
-If cron-job.org misses a day, it is reported without a second scheduler (review E3). Both jobs on cron-job.org send a notification when a call fails, for example when the token has expired, and GitHub sends a mail when a started run fails. A GitHub cron as fallback was tried and dropped, because GitHub starts scheduled runs hours late, once 13 hours, so a fallback could start the daily run at night before the weather run of the day exists. The page shows the date of its forecast, so a missed day is also visible there. A check alone, which only fails when no features have arrived by noon, was dropped as well, because it would again run on a GitHub cron and report hours late. A full outage of cron-job.org itself is not reported. A missed day can be filled later with the backfill.
+If cron-job.org misses a day, both jobs there send a notification on a failed call and GitHub mails on a failed run, so it is reported without a second scheduler (review E3). A GitHub cron as fallback was dropped, because GitHub starts scheduled runs hours late. A missed day can be filled later with the backfill.
 
 ## Tests
 
