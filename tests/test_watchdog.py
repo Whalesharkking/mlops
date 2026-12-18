@@ -33,3 +33,13 @@ def test_nothing_to_watch_after_the_polling_end():
 
 def test_a_queued_or_running_daily_run_is_not_started_twice():
     assert run(DAY, present=False, active=True) == (0, False)
+
+
+def test_a_late_run_at_night_checks_yesterday_and_starts_nothing():
+    night = DAY.replace(hour=2)
+    seen = []
+    code = watchdog.check(
+        night, lambda day: seen.append(day) or False, lambda: False, lambda: seen.append("start")
+    )
+    assert code == 1 and seen == [night.date() - timedelta(days=1)]  # yesterday, no start
+    assert watchdog.check(night, lambda day: True, lambda: False, lambda: None) == 0

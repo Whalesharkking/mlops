@@ -64,7 +64,7 @@ All labels are from the MS3 editorial summary, which covers every point of both 
 ]
 
 #entry("E3", "One external trigger for the daily feature run", "Changed", "9263479, 50e6c39, features/watchdog.py")[
-  A GitHub cron at 12:00 UTC checks that today's features are on the Hub. If not, and no daily run is still queued or running, it starts the daily run and fails, so the missed trigger is reported by mail. It never starts the run after 20:00 Zurich time, so a late run cannot end after midnight, which was the reason the old GitHub fallback was removed.
+  A GitHub cron at 12:00 UTC checks that today's features are on the Hub. If not, and no daily run is still queued or running, it starts the daily run and fails, so the missed trigger is reported by mail. It never starts the run after 20:00 Zurich time, so a late run cannot end after midnight, which was the reason the old GitHub fallback was removed. It stays on GitHub so that it does not fail together with cron-job.org, and a late start of it at night only checks the day before.
 ]
 
 #entry("E4", "Momentum features", "Changed", "03bc0a9, README.md")[

@@ -3,8 +3,9 @@ name: Daily run watchdog
 # MS3 review E3: cron-job.org is the only trigger of the daily feature run. Every day at
 # 12:00 UTC this job checks whether today's features are on the Hub. If not, it starts the
 # daily run as a fallback and fails, so the missed trigger is reported by mail. A daily run
-# that is still queued or running is not started twice. A late start of this GitHub cron does
-# no harm, the watchdog does not start the daily run after 20:00 Zurich time.
+# that is still queued or running is not started twice. It runs on GitHub on purpose, so it
+# does not fail together with cron-job.org. A late start of this cron does no harm. After 20:00
+# Zurich time it starts nothing, and before 12:00 it checks the day before and only reports.
 on:
   schedule:
     - cron: "0 12 * * *"

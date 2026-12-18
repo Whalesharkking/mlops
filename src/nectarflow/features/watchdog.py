@@ -6,13 +6,17 @@ cron-job.org is the only trigger of the daily feature run. If it stops, no featu
 the static page keeps showing the last forecast. The watchdog checks whether today's feature
 file is on the Hub. If it is missing and there is still time today, it starts the daily run
 itself. In both cases it fails, so GitHub sends a mail and the missed trigger is seen.
+
+GitHub starts scheduled runs late, once by 13 hours. A run before EXPECT_HOUR Zurich time is
+such a late run of the day before, so it checks that day and only reports, it never starts a
+daily run at night, before the weather run of the new day exists.
 """
 
 import logging
 import os
 import sys
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import requests
 from huggingface_hub import HfApi
@@ -25,6 +29,8 @@ log = logging.getLogger("nectarflow.watchdog")
 # A run started later could end after midnight, when the new weather run of the next day
 # exists and the features would belong to the wrong issue date.
 LATEST_START_HOUR = 20
+# The daily run starts 09:30 or 10:30 Zurich time and may wait two hours for the weather run.
+EXPECT_HOUR = 12
 DAILY_WORKFLOW = "feature-daily.yml"
 
 
@@ -34,24 +40,29 @@ def check(
     daily_run_active: Callable[[], bool],
     start_daily_run: Callable[[], None],
 ) -> int:
-    """Exit code of the watchdog: 0 if today's features exist, a daily run is still queued or
-    running, or polling has ended, else 1."""
+    """Exit code of the watchdog: 0 if the expected day has its features, a daily run for today
+    is still queued or running, or polling has ended, else 1."""
     today = now.date()
-    if today > POLLING_END:
+    late = now.hour < EXPECT_HOUR  # a delayed run of yesterday's schedule
+    day = today - timedelta(days=1) if late else today
+    if day > POLLING_END:
         log.info("polling ended on %s, nothing to watch", POLLING_END)
         return 0
-    if has_features(today):
-        log.info("features of %s are in the store", today)
+    if has_features(day):
+        log.info("features of %s are in the store", day)
         return 0
+    if late:
+        log.error("no features for %s, found by a late watchdog run, too late to start it", day)
+        return 1
     if daily_run_active():
         # the daily run waits up to two hours for a complete weather run, it reports its own failure
-        log.info("no features for %s yet, but a daily run is queued or running", today)
+        log.info("no features for %s yet, but a daily run is queued or running", day)
         return 0
     if now.hour < LATEST_START_HOUR:
         start_daily_run()
-        log.error("no features for %s, the trigger did not run, started the daily run as fallback", today)
+        log.error("no features for %s, the trigger did not run, started the daily run as fallback", day)
     else:
-        log.error("no features for %s and it is too late to start the daily run today", today)
+        log.error("no features for %s and it is too late to start the daily run today", day)
     return 1
 
 
