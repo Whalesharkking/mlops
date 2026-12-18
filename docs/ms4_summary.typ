@@ -56,7 +56,7 @@ All labels are from the MS3 editorial summary, which covers every point of both 
 ]
 
 #entry("A2", "The served model never sees 2026 (also B2)", "Changed", "59d8e92, README.md")[
-  The replay gives the number. A challenger that knows 2026 up to May or August brings no measurable gain over v1 (−0.001 kg/day in both replays), so the live system keeps v1, as the README says. The refit on all data after the gate proposed in B2 is rejected. The served model is the one the gate measured, and a refit would have seen seven of the eight holdout weeks of the next weekly run, so `check_unseen()` would stop the gate for eight weeks.
+  The replay gives the number. A challenger that knows 2026 up to May or August brings no measurable gain over v1 (−0.001 kg/day in both replays), so the live system keeps v1, as the README says. The refit on all data after the gate proposed in B2 is #status("Rejected"). The served model is the one the gate measured, and a refit would have seen seven of the eight holdout weeks of the next weekly run, so `check_unseen()` would stop the gate for eight weeks.
 ]
 
 #entry("A3", "The 0.01 kg/day margin may be inside the noise", "Changed", "e13ae00, training/gate.py")[

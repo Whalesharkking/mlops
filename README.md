@@ -250,8 +250,15 @@ Tested on 09.12.2026. `set-champion v4` and a new run put v4 live (deploy `48313
 
 ```bash
 git clone https://github.com/Whalesharkking/mlops.git && cd mlops
-cp .env.example .env          # set HF_TOKEN and HF_DATASET_REPO
 uv sync --locked              # pinned dependencies from uv.lock
+
+# quickstart without any account: public dataset, local MLflow store in DATA_DIR, nothing uploaded
+export HF_DATASET_REPO=Whalesharkking/nectarflow-features
+uv run python -m nectarflow.training.train --mode eval --offline --trials 5 --timeout 120 --params data/model.json
+uv run python -m nectarflow.inference.run --offline --local   # forecast and the page in site/
+
+# with accounts: set the variables of the table below in .env
+cp .env.example .env
 set -a && . ./.env && set +a
 
 # daily run (today), same as the scheduled job
@@ -273,10 +280,6 @@ uv run python -m nectarflow.training.train --mode retrain
 uv run python -m nectarflow.training.train --mode retrain --as-of 2026-09-30
 # feature ablation on 2026 with the frozen config (no MLflow needed)
 uv run python -m nectarflow.training.train --mode ablation --revision b3cb43fd9543d00304f448eb947d4af3509dac08
-# without a DagsHub account, MLflow file store with registry in DATA_DIR/mlruns
-# (eval first, a retrain needs a champion)
-uv run python -m nectarflow.training.train --mode eval --offline
-uv run python -m nectarflow.training.train --mode retrain --offline
 
 # label quality from the as-of archive
 uv run python -m nectarflow.features.quality
