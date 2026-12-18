@@ -1,4 +1,4 @@
-"""Read the training data from the feature store at one pinned dataset revision (MS2 review E1).
+"""Read the training data from the feature store at one pinned dataset revision.
 
 A model is reproducible from the revision alone: the revision fixes every feature file and
 the label table, including which labels were final at that time.
@@ -52,7 +52,7 @@ def load_frame(root: Path) -> pd.DataFrame:
 
 
 def scale_weights(target_dates: pd.Series, root: Path | None = None) -> np.ndarray:
-    """Sample weight proportional to the number of scales on the target day (MS2 review E4).
+    """Sample weight proportional to the number of scales on the target day.
 
     The mean of more scales is less noisy. Before the first recorded count the HiveWatch
     linear estimate is used. Weights are scaled to mean 1.
@@ -80,7 +80,7 @@ def split_by_issue(frame: pd.DataFrame, last: date | None = None, first: date | 
 
 
 def as_known_on(frame: pd.DataFrame, day: date) -> pd.DataFrame:
-    """The rows a run on ``day`` would have seen (MS3 review A1, replay of a past weekly run).
+    """The rows a run on ``day`` would have seen (replay of a past weekly run).
 
     Cutting the issue date alone is not enough. The frame holds every label that is final
     today, so it would also keep targets up to ``day + 9`` whose labels did not exist on

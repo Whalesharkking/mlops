@@ -1,4 +1,4 @@
-"""MAE per horizon for the baselines and a model (MS2 review B3, MS1 review B1).
+"""MAE per horizon for the baselines and a model.
 
     python -m nectarflow.training.evaluate --until 2026-11-20              # baselines on 2026
     python -m nectarflow.training.evaluate --from 2025-01-01 --until 2025-12-22 --revision <sha>
@@ -71,7 +71,7 @@ def bootstrap_gain(
 ) -> tuple[float, float, float]:
     """How much better the challenger is than the champion on the gate rows, with a 95 % interval.
 
-    MS3 review A3. The ten horizons of one issue date share one weather run, and neighbouring
+    The ten horizons of one issue date share one weather run, and neighbouring
     days share the weather of the same week. So the samples are blocks of
     BOOTSTRAP_BLOCK_DAYS consecutive issue dates (circular block bootstrap), never single
     rows. Returns (gain, lower, upper) in kg/day, gain > 0 means the challenger has the

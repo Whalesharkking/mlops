@@ -131,7 +131,7 @@ class FeatureStore:
             return True
         if not self.remote:
             return False
-        # The remote file list is read once per run (MS2 review E5). This is safe because every
+        # The remote file list is read once per run. This is safe because every
         # writer (daily run, backfill) is in the concurrency group "feature-store", so no other
         # job adds files during a run, and files this run writes are found locally first.
         if self._remote_files is None:

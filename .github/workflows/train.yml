@@ -66,7 +66,7 @@ jobs:
           name: model-config
           path: configs/model.json
 
-      # weekly share of labels still missing at poll time (MS2 review A1), never blocks training
+      # weekly share of labels still missing at poll time, never blocks training
       - name: Label quality report
         if: ${{ !cancelled() }}
         continue-on-error: true

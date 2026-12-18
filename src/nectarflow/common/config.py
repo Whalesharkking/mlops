@@ -21,11 +21,11 @@ HIVE_HISTORY_START = date(2019, 1, 1)
 # A weight counts as "midnight weight" if it lies at most this far from local midnight.
 MIDNIGHT_TOLERANCE_MINUTES = 45
 
-# Labels are final only after this many days, because scales upload late (review A1).
+# Labels are final only after this many days, because scales upload late.
 # The label of day d is final at poll date p if d <= p - FINAL_LAG_DAYS.
 FINAL_LAG_DAYS = 2
 
-# Implausible daily changes (review A2). In the flow season real changes reach ~1.7 kg/day,
+# Implausible daily changes. In the flow season real changes reach ~1.7 kg/day,
 # outside it they stay well below 1 kg/day; larger values come from snow load or faulty scales.
 JUMP_THRESHOLD_FLOW_SEASON_KG = 2.5
 JUMP_THRESHOLD_OFF_SEASON_KG = 1.0
@@ -56,7 +56,7 @@ WEATHER_FEATURES = [
     "precip_sum",
     "shortwave_sum",
     "wind_max",
-    "n_hours",  # h = 1 covers only 22 or 23 local hours, the run starts at 00 UTC (MS2 review A2)
+    "n_hours",  # h = 1 covers only 22 or 23 local hours, the run starts at 00 UTC
 ]
 MOMENTUM_FEATURES = [f"mom_{k}d" for k in MOMENTUM_WINDOWS]
 FEATURE_COLUMNS = ["h", *WEATHER_FEATURES, *MOMENTUM_FEATURES, "clim_target", "doy_sin", "doy_cos"]
@@ -72,14 +72,14 @@ EVAL_TARGET = "label"
 TRAIN_LAST_ISSUE = date(2025, 12, 22)
 TEST_FIRST_ISSUE = date(2026, 1, 1)
 
-# Expanding-window CV over issue dates (MS1 review B2). One validation block per month of
+# Expanding-window CV over issue dates. One validation block per month of
 # the 2025 flow season. Training rows end GAP_DAYS before a block, so the latest training
 # target (t0 + 9) lies before the first validated day.
 GAP_DAYS = len(HORIZONS)
 CV_BLOCK_STARTS = tuple(date(2025, m, 1) for m in range(4, 10))
 CV_LAST_ISSUE = date(2025, 9, 30)
 
-# Champion gate (MS1 review A3). Holdout is the last eight weeks of issue dates with final
+# Champion gate. Holdout is the last eight weeks of issue dates with final
 # labels. Only rows whose target lies in March to September count, because near-zero winter
 # targets cannot separate models. Without enough such rows nothing is promoted.
 GATE_HOLDOUT_DAYS = 56
@@ -88,7 +88,7 @@ GATE_MIN_ROWS = 200
 GATE_MIN_GAIN_KG = 0.01
 
 # Scale count before the first pipeline run: HiveWatch estimates a linear growth from about
-# 50 scales (2019) to 364 (October 2026). Used only as an optional sample weight (MS2 review E4).
+# 50 scales (2019) to 364 (October 2026). Used only as an optional sample weight.
 N_SCALES_ESTIMATE = ((date(2019, 1, 1), 50), (date(2026, 10, 17), 364))
 
 # MLflow experiment of every training run, and the registered model with its champion alias.

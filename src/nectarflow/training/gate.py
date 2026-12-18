@@ -1,9 +1,9 @@
-"""Champion/challenger gate (MS1 review A3, MS2 review E2). The gate alone decides on promotion.
+"""Champion/challenger gate. The gate alone decides on promotion.
 
 A challenger becomes champion only if, on the season rows of the holdout, all hold: it beats
 the champion by at least GATE_MIN_GAIN_KG, the lower end of the bootstrap interval of that
-gain is above zero (MS3 review A3), it beats persistence and it beats climatology. Two
-season rules keep winter out (MS1 review A3): the holdout must end in March to September,
+gain is above zero, it beats persistence and it beats climatology. Two
+season rules keep winter out: the holdout must end in March to September,
 and it must hold at least GATE_MIN_ROWS rows with a target in that window. So from October
 to February nothing is ever promoted.
 

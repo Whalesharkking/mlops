@@ -1,4 +1,4 @@
-"""HiveWatch client: retry on outages, immediate failure on client errors (MS2 review B1)."""
+"""HiveWatch client: retry on outages, immediate failure on client errors."""
 
 import pytest
 import requests

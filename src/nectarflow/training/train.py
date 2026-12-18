@@ -295,13 +295,13 @@ def run_eval(
 
     params, rounds, cv_mae, trials_table = search(dev, root, trials, timeout_s)
     _log_table("search_trials", trials_table, index=False)
-    # E4: the same parameters with the scale-count weight. They were searched without it,
+    # The same parameters with the scale-count weight. They were searched without it,
     # so the comparison slightly favours "no weight".
     weighted_mae, weighted_rounds, _ = cv_score(dev, params, root, use_weight=True)
     use_weight = weighted_mae < cv_mae
     if use_weight:
         rounds = weighted_rounds
-    log.info("E4 scale weight: CV MAE %.4f with, %.4f without -> %s", weighted_mae, cv_mae, use_weight)
+    log.info("scale weight: CV MAE %.4f with, %.4f without -> %s", weighted_mae, cv_mae, use_weight)
     config = ModelConfig(params, rounds, use_weight)
     params_path.parent.mkdir(parents=True, exist_ok=True)
     params_path.write_text(
@@ -385,7 +385,7 @@ def run_retrain(
     _log_table("holdout_mae", table)
 
     scores, n_rows = gate_scores(holdout, preds)
-    # MS3 review A3: is the gain over the champion larger than the week-to-week noise?
+    # Is the gain over the champion larger than the week-to-week noise?
     gain, low, high = bootstrap_gain(holdout, preds["champion"], preds["challenger"])
     print(f"Gain over the champion {gain:+.4f} kg/day, 95 % interval {low:+.4f} to {high:+.4f}")
     _log_metrics({"gain_vs_champion": gain, "gain_low": low, "gain_high": high})
@@ -475,7 +475,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--as-of",
         type=date.fromisoformat,
-        help="retrain: replay the weekly run of this past day, registers nothing (MS3 review A1)",
+        help="retrain: replay the weekly run of this past day, registers nothing",
     )
     args = p.parse_args(argv)
     if args.as_of and args.mode != "retrain":

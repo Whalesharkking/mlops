@@ -101,7 +101,7 @@ def run(tracking):
         yield r
 
 
-# --- reader (E1) ---------------------------------------------------------------------
+# --- reader ---------------------------------------------------------------------
 
 
 def test_reader_joins_on_target_date_and_keeps_only_final_labels(store_root, frame):
@@ -158,7 +158,7 @@ def test_scale_weights_follow_the_linear_estimate_and_average_one():
     assert w[1] == w[2]  # no extrapolation beyond the estimate
 
 
-# --- CV (E2) -------------------------------------------------------------------------
+# --- CV -------------------------------------------------------------------------
 
 
 def test_folds_never_share_a_target_and_keep_issue_dates_whole(frame):
@@ -179,7 +179,7 @@ def test_holdout_is_the_last_eight_weeks(frame):
     assert frame[cv.train_mask(frame, start)]["target_date"].max() < start
 
 
-# --- evaluation (B3) -----------------------------------------------------------------
+# --- evaluation -----------------------------------------------------------------
 
 
 def test_mae_table_scores_all_predictors_on_the_same_rows():
@@ -221,7 +221,7 @@ def test_gate_scores_count_only_season_targets():
     assert n == 1 and scores["challenger"] == 0.0
 
 
-# --- gate (E2, MS1 A3) ---------------------------------------------------------------
+# --- gate ---------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -358,7 +358,7 @@ def test_retrain_refuses_a_champion_trained_on_the_holdout(frame, store_root, tm
         train.run_retrain(frame, store_root, "rev", registry, config=config, workdir=tmp_path / "w")
 
 
-# --- replay of a past weekly run and the bootstrap (MS3 review A1, A3) ----------------------
+# --- replay of a past weekly run and the bootstrap ----------------------
 
 
 def test_as_known_on_keeps_only_what_was_final_on_that_day(frame):

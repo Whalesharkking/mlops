@@ -124,7 +124,7 @@ def recent(log: pd.DataFrame, labels: pd.DataFrame, today: date, days: int = 30)
 
 
 def scale_count(n_scales: pd.DataFrame | None, today: date) -> dict:
-    """Scales reporting today and DRIFT_WINDOW_DAYS ago (MS3 E4, a monitoring signal, not a feature)."""
+    """Scales reporting today and DRIFT_WINDOW_DAYS ago (a monitoring signal, not a feature)."""
     if n_scales is None or n_scales.empty:
         return {"today": None, "before": None}
     counts = n_scales.dropna(subset=["n_scales"]).assign(day=lambda d: pd.to_datetime(d["poll_date"]).dt.date)

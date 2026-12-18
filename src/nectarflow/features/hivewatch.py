@@ -22,7 +22,7 @@ RETRY_STATUS = frozenset({429, 500, 502, 503, 504})
 def _get(http: requests.Session, url: str, params: dict | None = None) -> requests.Response:
     """GET with retry and linear backoff on connection errors, rate limits and server errors.
 
-    Same policy as ``weather.fetch_run`` (MS2 review B1), so a short outage of HiveWatch
+    Same policy as ``weather.fetch_run``, so a short outage of HiveWatch
     does not cost the day. A 4xx other than 429 fails at once.
     """
     for attempt in range(RETRIES):
@@ -72,7 +72,7 @@ def fetch_weight_series(start: date, end: date, session: requests.Session | None
 
 
 def fetch_n_scales(session: requests.Session | None = None) -> int:
-    """Current number of scales in the region. HiveWatch keeps no history of it (review A2)."""
+    """Current number of scales in the region. HiveWatch keeps no history of it."""
     http = session or requests.Session()
     resp = _get(http, f"{HIVEWATCH_BASE_URL}/public/region/{REGION_ID}")
     body = resp.json()

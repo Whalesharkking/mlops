@@ -26,7 +26,7 @@ def _doy(d: pd.Series) -> pd.Series:
 def build_climatology(labels: pd.DataFrame) -> pd.DataFrame:
     """Median daily change per day of year over CLIMATOLOGY_YEARS, ±7 days, jumps excluded.
 
-    The median is robust against single faulty scales (review A2). Day-of-year distance is
+    The median is robust against single faulty scales. Day-of-year distance is
     circular, so 31 Dec and 1 Jan are neighbours.
     """
     first, last = CLIMATOLOGY_YEARS
@@ -45,7 +45,7 @@ def build_climatology(labels: pd.DataFrame) -> pd.DataFrame:
 
 
 def momentum(labels: pd.DataFrame, issue_date: date) -> dict[str, float]:
-    """Net change over the last k final days, ending at t0 - FINAL_LAG_DAYS (review A1).
+    """Net change over the last k final days, ending at t0 - FINAL_LAG_DAYS.
 
     A window with a missing or flagged day is NaN, so a gap never looks like zero change.
     """

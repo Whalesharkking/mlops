@@ -1,4 +1,4 @@
-"""Label quality from the as-of archive (MS1 review A1, MS2 review A1/E3).
+"""Label quality from the as-of archive.
 
     python -m nectarflow.features.quality              # report on the newest dataset revision
 

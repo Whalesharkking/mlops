@@ -1,4 +1,4 @@
-"""Time-ordered splits over issue dates (MS1 review B2, MS2 review E2).
+"""Time-ordered splits over issue dates.
 
 Splits are defined on dates, not on row positions, because some issue dates are missing
 (eight weather runs) and every issue date has ten rows. All ten horizons of an issue date

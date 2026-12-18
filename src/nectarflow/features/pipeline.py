@@ -38,7 +38,7 @@ class RunReport:
     skipped: list[date] = field(default_factory=list)
     incomplete: list[date] = field(default_factory=list)
     # False if the label of today - FINAL_LAG_DAYS is missing: the momentum of today's rows
-    # is then empty, the run still writes everything and fails afterwards (MS2 review A1).
+    # is then empty, the run still writes everything and fails afterwards.
     final_label_present: bool = True
 
 
@@ -77,12 +77,12 @@ def ingest_hive(store: fs.FeatureStore, today: date, session: requests.Session) 
     labels = daily_labels(series, asof=today)
     store.write(fs.LABELS_PATH, labels)
 
-    # As-of snapshot (review A1): the recent daily labels as known today.
+    # As-of snapshot: the recent daily labels as known today.
     snapshot = labels[labels["date"] >= today - timedelta(days=AS_OF_SNAPSHOT_DAYS)]
     store.write(fs.asof_labels_path(today), snapshot.assign(poll_date=today))
 
-    # Scale count (review A2). HiveWatch keeps no history, so we build it from today on.
-    # It is not a feature, so a failed request only leaves today's value empty (MS2 review B1).
+    # Scale count. HiveWatch keeps no history, so we build it from today on.
+    # It is not a feature, so a failed request only leaves today's value empty.
     try:
         n_scales = fetch_n_scales(session)
     except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as err:

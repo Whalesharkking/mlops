@@ -1,4 +1,4 @@
-"""Label quality report from as-of snapshots (MS2 review A1/E3)."""
+"""Label quality report from as-of snapshots."""
 
 from datetime import date, timedelta
 
