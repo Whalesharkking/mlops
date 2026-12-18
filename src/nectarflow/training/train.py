@@ -4,6 +4,7 @@
     python -m nectarflow.training.train --mode retrain   # weekly: frozen parameters, gate decides
     python -m nectarflow.training.train --mode ablation  # test MAE without weather or momentum
     ... --offline                                        # MLflow file store in DATA_DIR/mlruns
+    python -m nectarflow.training.train --mode retrain --as-of 2026-09-30   # replay, registers nothing
 
 Evaluation protocol. Hyperparameters are searched with the expanding-window CV on issue
 dates up to 22.12.2025. The final model is trained on all of them with a fixed number of
@@ -45,8 +46,14 @@ from nectarflow.common.config import (
     Settings,
 )
 from nectarflow.training import cv, gate
-from nectarflow.training.data import download, load_frame, scale_weights, split_by_issue
-from nectarflow.training.evaluate import baseline_predictions, gate_scores, mae_table, success_criterion
+from nectarflow.training.data import as_known_on, download, load_frame, scale_weights, split_by_issue
+from nectarflow.training.evaluate import (
+    baseline_predictions,
+    bootstrap_gain,
+    gate_scores,
+    mae_table,
+    success_criterion,
+)
 from nectarflow.training.registry import (
     META_FILE,
     MODEL_FILE,
@@ -346,7 +353,10 @@ def run_retrain(
     *,
     config: ModelConfig,
     workdir: Path,
+    replay: bool = False,
 ) -> gate.GateDecision:
+    """The weekly protocol. With ``replay`` (a past day, see ``--as-of``) the challenger is only
+    logged with its gate decision, nothing is registered and the champion alias stays."""
     first_holdout = cv.holdout_start(frame)
     train = frame[cv.train_mask(frame, first_holdout)]
     holdout = frame[frame["issue_date"] >= first_holdout]
@@ -374,6 +384,10 @@ def run_retrain(
     decision = gate.decide(
         scores, n_rows, champion=scores["champion"], holdout_end=holdout["issue_date"].max()
     )
+    # MS3 review A3: is the gain over the champion larger than the week-to-week noise?
+    gain, low, high = bootstrap_gain(holdout, preds["champion"], preds["challenger"])
+    print(f"Gain over the champion {gain:+.4f} kg/day, 95 % interval {low:+.4f} to {high:+.4f}")
+    _log_metrics({"gain_vs_champion": gain, "gain_low": low, "gain_high": high})
     model_dir = save_model(
         booster,
         train,
@@ -388,7 +402,13 @@ def run_retrain(
         gate_rows=n_rows,
         champion_version=champion.version,
     )
-    version = registry.register(model_dir, promote=decision.promote)
+    if replay:
+        import mlflow
+
+        mlflow.log_artifacts(str(model_dir), artifact_path="model")  # kept with the run, not registered
+        version = "replay"
+    else:
+        version = registry.register(model_dir, promote=decision.promote)
     _finish(decision, version, scores, n_rows)
     return decision
 
@@ -441,7 +461,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--trials", type=int, default=50, help="eval: number of search trials")
     p.add_argument("--timeout", type=int, default=1200, help="eval: search time budget in seconds")
     p.add_argument("--offline", action="store_true", help="MLflow file store in DATA_DIR/mlruns, no server")
-    return p.parse_args(argv)
+    p.add_argument(
+        "--as-of",
+        type=date.fromisoformat,
+        help="retrain: replay the weekly run of this past day, registers nothing (MS3 review A1)",
+    )
+    args = p.parse_args(argv)
+    if args.as_of and args.mode != "retrain":
+        p.error("--as-of works only with --mode retrain")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -465,6 +493,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     frame = load_frame(root)
     log.info("dataset %s@%s", settings.hf_repo, revision)
+    if args.as_of:
+        frame = as_known_on(frame, args.as_of)
+        log.info("replay as of %s: %d rows, nothing is registered", args.as_of, len(frame))
     if not tracked:
         print(f"Ablation on 2026, dataset revision {revision}, MAE in kg/day:")
         print(run_ablation(frame, root, ModelConfig.load(args.params)).round(3).to_string())
@@ -473,8 +504,13 @@ def main(argv: list[str] | None = None) -> int:
     mlflow.set_experiment(MLFLOW_EXPERIMENT)
     with (
         mlflow.start_run(
-            run_name=f"train-{args.mode}",
-            tags={"mode": args.mode, "dataset": settings.hf_repo, "git_commit": git_commit()},
+            run_name=f"train-replay-{args.as_of}" if args.as_of else f"train-{args.mode}",
+            tags={
+                "mode": args.mode,
+                "dataset": settings.hf_repo,
+                "git_commit": git_commit(),
+                **({"replay_as_of": str(args.as_of)} if args.as_of else {}),
+            },
         ),
         tempfile.TemporaryDirectory() as tmp,
     ):
@@ -495,7 +531,9 @@ def main(argv: list[str] | None = None) -> int:
                 )
             else:
                 config = ModelConfig.load(args.params)
-                run_retrain(frame, root, revision, registry, config=config, workdir=workdir)
+                run_retrain(
+                    frame, root, revision, registry, config=config, workdir=workdir, replay=bool(args.as_of)
+                )
         except gate.GateError as err:
             log.error("gate refused: %s", err)
             mlflow.end_run(status="FAILED")

@@ -16,6 +16,9 @@ on:
       revision:
         description: "dataset revision (commit id or main)"
         default: main
+      as_of:
+        description: "retrain only: replay the weekly run of this past day, e.g. 2026-09-30 (registers nothing)"
+        default: ""
 
 concurrency:
   group: training
@@ -38,6 +41,7 @@ jobs:
       # inputs are passed as variables, never pasted into the script (no injection)
       MODE: ${{ inputs.mode || 'retrain' }}
       REVISION: ${{ inputs.revision || 'main' }}
+      AS_OF: ${{ inputs.as_of || '' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -49,7 +53,10 @@ jobs:
         run: uv sync --locked --no-dev
 
       - name: Train, evaluate, register
-        run: uv run --no-dev python -m nectarflow.training.train --mode "$MODE" --revision "$REVISION"
+        run: |
+          args=(--mode "$MODE" --revision "$REVISION")
+          if [ -n "$AS_OF" ]; then args+=(--as-of "$AS_OF"); fi
+          uv run --no-dev python -m nectarflow.training.train "${args[@]}"
 
       # eval writes new frozen parameters, keep them so they can be committed
       - name: Keep the model config of an eval run

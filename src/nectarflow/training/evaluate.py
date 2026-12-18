@@ -63,6 +63,34 @@ def success_criterion(table: pd.DataFrame, model: str) -> pd.Series:
     return rows[model] <= best * factor
 
 
+def bootstrap_gain(
+    frame: pd.DataFrame, champion: np.ndarray, challenger: np.ndarray, n: int = 2000, seed: int = 0
+) -> tuple[float, float, float]:
+    """How much better the challenger is than the champion on the gate rows, with a 95 % interval.
+
+    MS3 review A3. The ten horizons of one issue date share one weather run, so whole issue
+    dates are resampled, not rows. Neighbouring days are correlated as well, so the interval
+    is rather too narrow than too wide. Returns (gain, lower, upper) in kg/day, gain > 0
+    means the challenger has the lower season MAE.
+    """
+    mask = scoring_mask(frame) & in_season(frame)
+    if not mask.any():
+        return float("nan"), float("nan"), float("nan")
+    y = frame.loc[mask, EVAL_TARGET].to_numpy(dtype=float)
+    diff = np.abs(np.asarray(champion, dtype=float)[mask] - y) - np.abs(
+        np.asarray(challenger, dtype=float)[mask] - y
+    )
+    per_day = pd.DataFrame({"issue": frame.loc[mask, "issue_date"].to_numpy(), "d": diff}).groupby("issue")[
+        "d"
+    ]
+    sums, counts = per_day.sum().to_numpy(), per_day.size().to_numpy()
+    rng = np.random.default_rng(seed)
+    picks = rng.integers(0, len(sums), size=(n, len(sums)))
+    boot = sums[picks].sum(axis=1) / counts[picks].sum(axis=1)
+    low, high = np.quantile(boot, [0.025, 0.975])
+    return float(diff.mean()), float(low), float(high)
+
+
 def gate_scores(frame: pd.DataFrame, predictions: dict[str, np.ndarray]) -> tuple[dict[str, float], int]:
     """Season MAE of every predictor (target month March to September) and the row count."""
     mask = scoring_mask(frame) & in_season(frame)

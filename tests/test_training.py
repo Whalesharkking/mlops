@@ -11,10 +11,23 @@ import pytest
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import TEMPORARILY_UNAVAILABLE
 
-from nectarflow.common.config import FEATURE_COLUMNS, GAP_DAYS, GATE_MIN_GAIN_KG, GATE_MIN_ROWS, HORIZONS
+from nectarflow.common.config import (
+    FEATURE_COLUMNS,
+    FINAL_LAG_DAYS,
+    GAP_DAYS,
+    GATE_MIN_GAIN_KG,
+    GATE_MIN_ROWS,
+    HORIZONS,
+)
 from nectarflow.features import store as fs
 from nectarflow.training import cv, data, gate, train
-from nectarflow.training.evaluate import gate_scores, mae_table, scoring_mask, success_criterion
+from nectarflow.training.evaluate import (
+    bootstrap_gain,
+    gate_scores,
+    mae_table,
+    scoring_mask,
+    success_criterion,
+)
 from nectarflow.training.registry import LocalRegistry, MlflowRegistry
 
 FIRST, LAST = date(2024, 3, 14), date(2026, 9, 30)
@@ -330,6 +343,72 @@ def test_retrain_refuses_a_champion_trained_on_the_holdout(frame, store_root, tm
     registry.register(train.save_model(booster, frame, tmp_path / "m"), promote=True)
     with pytest.raises(gate.GateError):
         train.run_retrain(frame, store_root, "rev", registry, config=config, workdir=tmp_path / "w")
+
+
+# --- replay of a past weekly run and the bootstrap (MS3 review A1, A3) ----------------------
+
+
+def test_as_known_on_keeps_only_what_was_final_on_that_day(frame):
+    day = date(2026, 9, 30)
+    seen = data.as_known_on(frame, day)
+    assert seen["issue_date"].max() <= day
+    assert seen["target_date"].max() == day - timedelta(days=FINAL_LAG_DAYS)  # no label from the future
+    assert len(data.split_by_issue(frame, last=day)) > len(
+        seen
+    )  # a cut on the issue date alone is not enough
+
+
+def test_bootstrap_gain_resamples_issue_dates():
+    issues = [date(2026, 6, 1) + timedelta(days=i) for i in range(40)]
+    df = pd.DataFrame(
+        {
+            "issue_date": np.repeat(issues, 10),
+            "target_date": np.repeat(issues, 10),
+            "h": np.tile(range(1, 11), 40),
+            "label": 0.0,
+            "mom_1d": 0.0,
+            "clim_target": 0.0,
+        }
+    )
+    rng = np.random.default_rng(1)
+    noise = np.repeat(rng.normal(0, 0.05, 40), 10)  # the same error for all ten horizons of a day
+    gain, low, high = bootstrap_gain(df, champion=np.abs(noise) + 0.05, challenger=np.abs(noise))
+    assert gain == pytest.approx(0.05) and low <= gain <= high
+    same, low, high = bootstrap_gain(df, champion=noise, challenger=noise)
+    assert same == 0.0 and low == high == 0.0
+
+
+def test_replay_never_touches_the_registry(frame, store_root, tmp_path, tracking):
+    registry = MlflowRegistry(tmp_path / "cache")
+    with mlflow.start_run():
+        train.run_eval(
+            frame,
+            store_root,
+            "rev1",
+            registry,
+            trials=1,
+            timeout_s=60,
+            params_path=tmp_path / "model.json",
+            workdir=tmp_path / "eval",
+        )
+    config = train.ModelConfig.load(tmp_path / "model.json")
+    seen = data.as_known_on(frame, date(2026, 9, 15))
+    with mlflow.start_run() as replay_run:
+        decision = train.run_retrain(
+            seen, store_root, "rev2", registry, config=config, workdir=tmp_path / "r", replay=True
+        )
+    client = mlflow.MlflowClient()
+    assert [str(v.version) for v in client.search_model_versions("name='nectarflow-forecast'")] == ["1"]
+    assert registry.champion().version == "v1"
+    logged = client.get_run(replay_run.info.run_id).data
+    assert logged.tags["model_version"] == "replay" and logged.tags["promoted"] == str(decision.promote)
+    assert {"gain_vs_champion", "gain_low", "gain_high"} <= set(logged.metrics)
+    assert [a.path for a in client.list_artifacts(replay_run.info.run_id, "model")]  # model kept with the run
+
+
+def test_as_of_needs_the_retrain_mode():
+    with pytest.raises(SystemExit):
+        train.parse_args(["--mode", "eval", "--as-of", "2026-09-30"])
 
 
 # --- MLflow registry (local file store, no network) ------------------------------------

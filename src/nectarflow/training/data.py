@@ -5,13 +5,13 @@ the label table, including which labels were final at that time.
 """
 
 import logging
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from nectarflow.common.config import N_SCALES_ESTIMATE
+from nectarflow.common.config import FINAL_LAG_DAYS, N_SCALES_ESTIMATE
 from nectarflow.features import store as fs
 
 log = logging.getLogger(__name__)
@@ -77,3 +77,14 @@ def split_by_issue(frame: pd.DataFrame, last: date | None = None, first: date | 
     if last is not None:
         mask &= frame["issue_date"] <= last
     return frame[mask]
+
+
+def as_known_on(frame: pd.DataFrame, day: date) -> pd.DataFrame:
+    """The rows a run on ``day`` would have seen (MS3 review A1, replay of a past weekly run).
+
+    Cutting the issue date alone is not enough. The frame holds every label that is final
+    today, so it would also keep targets up to ``day + 9`` whose labels did not exist on
+    ``day``. On ``day`` only targets up to ``day - FINAL_LAG_DAYS`` were final.
+    """
+    last_final = day - timedelta(days=FINAL_LAG_DAYS)
+    return frame[(frame["issue_date"] <= day) & (frame["target_date"] <= last_final)]
