@@ -44,7 +44,7 @@
 All labels are from the MS3 editorial summary, which covers every point of both reviews. The editorial reviewed tag `ms3`, before the inference pipeline existed.
 
 #entry("E1", "What the live system serves when polling stops", "Changed", "117e2f5, 03bc0a9, README.md")[
-  HiveWatch extended the permission to 12.02.2027, after the grading. From then on the feature pipeline stops, the inference writes nothing more and the page keeps the last forecast with its date and the status `polling_ended`. A day is measured two days later, so the live error covers targets up to two days before the last poll and later forecasts stay unscored. The live system is judged on the backfill over 2026 plus the live weeks from December to February. This is in the README, section "After the project".
+  HiveWatch extended the permission to 12.02.2027, after the grading. From then on the feature pipeline stops and the inference writes nothing more. One last inference run, started by hand, switches the page to the last forecast with its date and the status `polling_ended`. A day is measured two days later, so the live error covers targets up to two days before the last poll and later forecasts stay unscored. The live system is judged on the backfill over 2026 plus the live weeks from December to February. This is in the README, section "After the project".
 ]
 
 #entry("E2", "No inference path yet", "Changed", "ea247a2, b2cb4d1, inference/run.py")[
@@ -52,15 +52,15 @@ All labels are from the MS3 editorial summary, which covers every point of both 
 ]
 
 #entry("A1", "The promotion path never runs on real data (also B1)", "Changed", "59d8e92, training/train.py")[
-  `--mode retrain --as-of <day>` replays a past weekly run. It cuts to issue dates up to the day *and* to targets that were final then, two days before. A cut on the issue date alone, as suggested, would keep labels from the future in the holdout. A replay registers nothing and logs the decision and the model with the run. Replayed on dataset revision `cae98fa`, for 15.07.2026 (495 season rows) and 30.09.2026 (505) every season rule passed, both baselines were beaten and the gate refused on the champion rule. The challenger reached 0.302 and 0.083 against 0.301 and 0.082 for v1.
+  `--mode retrain --as-of <day>` replays a past weekly run. It cuts to issue dates up to the day *and* to targets that were final then, two days before. A cut on the issue date alone, as suggested, would keep labels from the future in the holdout. A replay registers nothing and logs the decision and the model with the run. Replayed on dataset revision `822b93c` with the live champion v1, for 15.07.2026 (495 season rows) and 30.09.2026 (505) every season rule passed, both baselines were beaten and the gate refused on the champion rule. The challenger reached 0.302 and 0.083 against 0.301 and 0.082 for v1.
 ]
 
 #entry("A2", "The served model never sees 2026 (also B2)", "Changed", "59d8e92, README.md")[
   The replay gives the number. A challenger that knows the first half of 2026 brings no measurable gain over v1 (−0.001 kg/day in both replays), so the live system keeps v1, as the README says. The refit on all data after the gate proposed in B2 is rejected. The served model is the one the gate measured, and a refit would have seen seven of the eight holdout weeks of the next weekly run, so `check_unseen()` would stop the gate for eight weeks.
 ]
 
-#entry("A3", "The 0.01 kg/day margin may be inside the noise", "Changed", "59d8e92, training/evaluate.py")[
-  Every retrain now bootstraps the gain over whole issue dates, since the ten horizons of a day share one weather run. The 95 % intervals are −0.006 to +0.004 (15.07.) and −0.002 to +0.001 (30.09.). The margin lies above both, so it stays. Neighbouring days are correlated as well, so the intervals are rather too narrow.
+#entry("A3", "The 0.01 kg/day margin may be inside the noise", "Changed", "e13ae00, training/gate.py")[
+  Confirmed for the flow peak. Every retrain bootstraps the gain over blocks of seven issue dates, since the horizons of a day share one weather run and neighbouring days share the week's weather. The 95 % intervals are −0.010 to +0.011 (15.07.) and −0.004 to +0.002 (30.09.). In July 0.01 lies inside, so the gate now also needs the lower end of the interval above zero. The margin stays as the minimum size of a gain.
 ]
 
 #entry("E3", "One external trigger for the daily feature run", "Changed", "9263479, features/watchdog.py")[
