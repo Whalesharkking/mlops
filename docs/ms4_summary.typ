@@ -30,21 +30,21 @@
   - A Static Space instead of the Gradio Space from the proposal. Gradio and Docker Spaces now need a paid plan, Static Spaces are free and are served without compute. CI builds and tests the Docker image, the page needs none. The whole system runs on free plans.
   - Every deploy is checked. After the upload the job polls the live `health.json` until it shows the deploy id and model version of this build, otherwise it fails.
   - Drift as a shift of the mean, not PSI. On 28 daily values the PSI was above 0.25 in almost every week of 2026, so it would always warn. The shift compares the last 28 days with the same days in the training years and passes one standard deviation only in clearly unusual weeks, such as the hot July of 2026. Neither drift nor the live error triggers a retrain, the weekly retrain with its gate decides.
-  - The live error would be empty for weeks, because a day is final only two days later. So the first champion, trained up to 2025, forecast all of 2026 once. These rows are out of sample and shown as `backfill`, apart from the live rows.
+  - The live error would be empty for weeks, because a day is final only two days later. So the first champion, trained up to 2025, forecast all of 2026 once. These rows are out of sample and shown as past forecasts, separate from the live rows.
   - Both scheduled pipelines are started by cron-job.org, now also the weekly retrain, because GitHub started the first scheduled retrain 13 hours late.
   - Rollback is two commands, `set-champion vN` in the registry and a new run of the inference workflow. Tested on 09.12.2026, from v1 to v4 and back.
 - *What it cost:*
   - The live weeks fall into winter, where the error is small for every model and says little about the flow season. The backfill over 2026 covers the season.
-  - DagsHub winds down its platform in February 2027. Keeping it until the grading is agreed with the lecturer, and all runs, the registry and every model version are exported as a backup. If it closes before 12.02.2027, the page keeps the last forecast.
+  - DagsHub winds down its platform in February 2027. The lecturer agreed to keep it until the grading, and runs, registry and model versions were exported on 09.12.2026 as a backup. If it closes before 12.02.2027, the page keeps the last forecast.
   - HiveWatch allows polling until 12.02.2027, extended from 10.01.2027 for the grading. After that the page keeps the last forecast with the status `polling_ended`.
-- *Look at first.* The live page and its `health.json`, `src/nectarflow/inference/run.py`, `.github/workflows/inference.yml`, the replay table in the README (A1), `tests/test_inference.py`.
+- *Look at first.* The live page and its `health.json`, `src/nectarflow/inference/run.py`, `.github/workflows/inference.yml`, the replay table in the README (MS3 A1), `tests/test_inference.py`.
 
 = Response to MS3 reviews
 
 All labels are from the MS3 editorial summary, which covers every point of both reviews. The editorial reviewed tag `ms3`, before the inference pipeline existed.
 
 #entry("E1", "What the live system serves when polling stops", "Changed", "117e2f5, 03bc0a9, README.md")[
-  HiveWatch extended the permission to 12.02.2027, after the grading. From then on the feature pipeline stops and the inference writes nothing more. One last inference run, started by hand, switches the page to the last forecast with its date and the status `polling_ended`. A day is measured two days later, so the live error covers targets up to two days before the last poll and later forecasts stay unscored. The live system is judged on the backfill over 2026 plus the live weeks from December to February. This is in the README, section "After the project".
+  HiveWatch extended the permission to 12.02.2027, after the grading. From then on the feature pipeline stops and the inference writes nothing more. The first daily run after that day switches the page to the last forecast with its date and the status `polling_ended`, then the jobs on cron-job.org are deleted. A day is measured two days later, so the live error covers targets up to two days before the last poll and later forecasts stay unscored. The live system is judged on the backfill over 2026 plus the live weeks from December to February. This is in the README, paragraph "After the project".
 ]
 
 #entry("E2", "No inference path yet", "Changed", "ea247a2, b2cb4d1, inference/run.py")[
@@ -56,7 +56,7 @@ All labels are from the MS3 editorial summary, which covers every point of both 
 ]
 
 #entry("A2", "The served model never sees 2026 (also B2)", "Changed", "59d8e92, README.md")[
-  The replay gives the number. A challenger that knows 2026 up to May or August brings no measurable gain over v1 (−0.001 kg/day in both replays), so the live system keeps v1, as the README says. The refit on all data after the gate proposed in B2 is #status("Rejected"). The served model is the one the gate measured, and a refit would have seen seven of the eight holdout weeks of the next weekly run, so `check_unseen()` would stop the gate for eight weeks.
+  The replay gives the number. A challenger that knows 2026 up to 18.05. or 03.08. brings no measurable gain over v1 (−0.001 kg/day in both replays), so the live system keeps v1, as the README and the video say. The refit on all data after the gate proposed by MS3 reviewer B is #status("Rejected"). The served model is the one the gate measured, and a refit would have seen seven of the eight holdout weeks of the next weekly run, so `check_unseen()` would stop the gate for eight weeks.
 ]
 
 #entry("A3", "The 0.01 kg/day margin may be inside the noise", "Changed", "e13ae00, training/gate.py")[
@@ -64,7 +64,7 @@ All labels are from the MS3 editorial summary, which covers every point of both 
 ]
 
 #entry("E3", "One external trigger for the daily feature run", "Rejected", "README.md")[
-  No GitHub cron as fallback. GitHub starts scheduled runs hours late, once 13 hours, which is why the runs moved to cron-job.org, and a late fallback could start the daily run at night before the day's weather run exists. A check alone that only fails would run on the same late cron, so it is dropped as well. A missed run is still reported. Both cron-job.org jobs notify when a call fails, for example on an expired token, GitHub mails when a started run fails, and the page shows the date of its forecast. A full outage of cron-job.org itself stays unreported, which I accept for a project of a few more weeks.
+  No GitHub cron as fallback. GitHub starts scheduled runs hours late, the first weekly retrain 13 hours, which is why both runs moved to cron-job.org, and a late fallback could start the daily run at night before the day's weather run exists. A missed run is still reported. Both cron-job.org jobs notify when a call fails, for example on an expired token, GitHub mails when a started run fails, and the page shows the date of its forecast. A late check on GitHub would still report a full outage of cron-job.org itself, but I accept that gap for a project of a few more weeks.
 ]
 
 #entry("E4", "Momentum features", "Changed", "03bc0a9, README.md")[
