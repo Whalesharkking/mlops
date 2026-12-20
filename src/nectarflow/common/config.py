@@ -105,7 +105,7 @@ POLLING_END = date(2027, 2, 12)
 # the champion's training years, in standard deviations of the reference. One value per day.
 # The same days of the year matter, because temperature and radiation change fast with the
 # season. PSI was tried first: on 28 daily values it is above 0.25 in almost every week of
-# 2026 (median 0.4 to 0.7), so it would always warn. The shift stays below 0.5 in most
+# 2026, so it would always warn. The shift stays below 0.5 in most
 # weeks and passes 1 only in clearly unusual periods, such as the hot July of 2026.
 DRIFT_WINDOW_DAYS = 28
 DRIFT_WATCH = 0.5
