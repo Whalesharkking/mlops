@@ -116,12 +116,25 @@ def test_shift_is_small_for_the_same_distribution_and_large_for_a_move():
 def test_drift_warns_on_a_shift_in_the_current_window(store_root, features):
     labels = pd.read_parquet(store_root / fs.LABELS_PATH)
     train_end = date(2025, 12, 31)
-    calm = monitor.drift(features, labels, TODAY, train_end).set_index("name")
+    train_start = features["issue_date"].min()
+    calm = monitor.drift(features, labels, TODAY, train_start, train_end).set_index("name")
     hot = features.copy()
     hot.loc[hot["issue_date"] > TODAY - timedelta(days=28), "tmax"] += 15
-    shifted = monitor.drift(hot, labels, TODAY, train_end).set_index("name")
+    shifted = monitor.drift(hot, labels, TODAY, train_start, train_end).set_index("name")
     assert calm.loc["tmax", "status"] != "warning" and shifted.loc["tmax", "status"] == "warning"
     assert set(calm.index) == {"tmax", "tmin", "precip_sum", "shortwave_sum", "wind_max", "label"}
+
+
+def test_drift_reference_holds_only_the_training_years(store_root, features):
+    labels = pd.read_parquet(store_root / fs.LABELS_PATH)
+    train_start, train_end = features["issue_date"].min(), date(2025, 12, 31)
+    shifted = (pd.to_datetime(labels["date"]) - pd.DateOffset(years=5)).dt.date
+    older = labels.assign(date=shifted, label=labels["label"] + 50)  # same days, years before training
+    plain = monitor.drift(features, labels, TODAY, train_start, train_end).set_index("name")
+    both = pd.concat([older, labels])
+    mixed = monitor.drift(features, both, TODAY, train_start, train_end).set_index("name")
+    assert mixed.loc["label", "shift"] == pytest.approx(plain.loc["label", "shift"], nan_ok=True)
+    assert not np.isnan(plain.loc["label", "shift"])
 
 
 # --- page, daily run, end of polling ---------------------------------------------------

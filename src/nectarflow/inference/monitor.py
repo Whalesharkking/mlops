@@ -67,7 +67,9 @@ def _same_days(days: pd.Series, centre: int, reach: int) -> np.ndarray:
     return np.minimum(dist, 366 - dist) <= reach
 
 
-def drift(features: pd.DataFrame, labels: pd.DataFrame, today: date, train_end: date) -> pd.DataFrame:
+def drift(
+    features: pd.DataFrame, labels: pd.DataFrame, today: date, train_start: date, train_end: date
+) -> pd.DataFrame:
     """Shift per weather feature and for the label, last window against the training years.
 
     One value per day: the feature row with h = 1 (the forecast for its own issue day) and
@@ -79,7 +81,7 @@ def drift(features: pd.DataFrame, labels: pd.DataFrame, today: date, train_end: 
 
     def split(days: pd.Series) -> tuple[np.ndarray, np.ndarray]:
         current = ((days > start) & (days <= today)).to_numpy()
-        reference = ((days <= train_end) & _same_days(days, centre, reach)).to_numpy()
+        reference = ((days >= train_start) & (days <= train_end) & _same_days(days, centre, reach)).to_numpy()
         return reference, current
 
     daily = features[features["h"] == 1]

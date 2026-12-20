@@ -100,6 +100,12 @@ def test_pipeline_pushes_even_if_hivewatch_fails(tmp_path, monkeypatch):
 
 
 def test_daily_job_fails_when_the_final_label_is_missing(monkeypatch, tmp_path):
+    class DuringPolling(pipeline.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return pipeline.datetime(2026, 12, 1, 9, 0, tzinfo=tz)
+
+    monkeypatch.setattr(pipeline, "datetime", DuringPolling)
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.delenv("HF_DATASET_REPO", raising=False)
     monkeypatch.setattr(pipeline, "run", lambda *a, **k: pipeline.RunReport(final_label_present=False))

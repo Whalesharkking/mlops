@@ -17,7 +17,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
-      HF_TOKEN: ${{ secrets.HF_TOKEN }}
       HF_DATASET_REPO: ${{ vars.HF_DATASET_REPO }}
     steps:
       - uses: actions/checkout@v7
@@ -30,4 +29,6 @@ jobs:
         run: uv sync --locked --no-dev
 
       - name: Run feature pipeline for today
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }} # only here, never while packages are installed
         run: uv run --no-dev python -m nectarflow.features.pipeline --wait-minutes 120

@@ -67,7 +67,7 @@ FEATURE_COLUMNS = ["h", *WEATHER_FEATURES, *MOMENTUM_FEATURES, "clim_target", "d
 TRAIN_TARGET = "label_clean"
 EVAL_TARGET = "label"
 
-# Evaluation protocol (proposal): train on issue dates up to 22.12.2025, so every target
+# Evaluation protocol: train on issue dates up to 22.12.2025, so every target
 # lies in 2025 or earlier, and test once on all issue dates from 01.01.2026 on.
 TRAIN_LAST_ISSUE = date(2025, 12, 22)
 TEST_FIRST_ISSUE = date(2026, 1, 1)
@@ -95,7 +95,7 @@ N_SCALES_ESTIMATE = ((date(2019, 1, 1), 50), (date(2026, 10, 17), 364))
 MLFLOW_EXPERIMENT = "nectarflow"
 MLFLOW_INFERENCE_EXPERIMENT = "nectarflow-inference"  # one run per daily inference
 
-# --- Inference and monitoring (MS4) ---------------------------------------------------
+# --- Inference and monitoring ---------------------------------------------------
 # HiveWatch allows polling for the project and its grading (permission of 19.10.2026, extended
 # from 10.01.2027 to 12.02.2027). After this day the feature pipeline stops and the page keeps
 # the last forecast with a note.

@@ -28,7 +28,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
-      HF_TOKEN: ${{ secrets.HF_TOKEN }}
       HF_DATASET_REPO: ${{ vars.HF_DATASET_REPO }}
     steps:
       - uses: actions/checkout@v7
@@ -43,6 +42,7 @@ jobs:
       # Same module and code path as the daily job, only with a date range.
       - name: Run feature pipeline for the range
         env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }} # only here, never while packages are installed
           START: ${{ inputs.start }}
           END: ${{ inputs.end }}
           FORCE: ${{ inputs.force }}

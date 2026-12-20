@@ -56,7 +56,7 @@ def mae_table(frame: pd.DataFrame, predictions: dict[str, np.ndarray]) -> pd.Dat
 
 
 def success_criterion(table: pd.DataFrame, model: str) -> pd.Series:
-    """Proposal criterion per horizon: beat the stronger baseline by 10 % for h = 1..5, match it for 6..10."""
+    """Success criterion per horizon: beat the stronger baseline by 10 % for h = 1..5, match it for 6..10."""
     rows = table.drop(index="all")
     best = rows[list(BASELINES)].min(axis=1)
     factor = np.where(rows.index.astype(int) <= 5, 0.9, 1.0)

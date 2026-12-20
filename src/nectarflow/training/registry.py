@@ -6,7 +6,7 @@
 
 ``MlflowRegistry`` is the real registry (MLflow Model Registry on DagsHub, registered model
 REGISTRY_COLLECTION, alias CHAMPION_ALIAS). ``LocalRegistry`` keeps the same contract in a
-plain folder, it is a test double for the gate tests only. A model is a folder with
+plain folder, it is a test double for the tests. A model is a folder with
 ``model.txt`` (LightGBM booster) and ``model.json`` (metadata: feature columns, targets,
 training period, data revision, Git commit, scores).
 """
@@ -77,7 +77,7 @@ class MlflowRegistry:
 
     Tracking and registry use the same server (``MLFLOW_TRACKING_URI``, DagsHub in production,
     a local file store in tests and offline runs). Versions are counted 1, 2, ... by MLflow and
-    shown as ``v1``, ``v2``, ... like in ``LocalRegistry``.
+    shown as ``v1``, ``v2``, ...
     """
 
     def __init__(self, cache_dir: Path, name: str = REGISTRY_COLLECTION):

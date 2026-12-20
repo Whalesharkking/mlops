@@ -61,7 +61,9 @@ def daily(
     log_rows = predict.read_log(root, store.data_dir)
     labels = pd.read_parquet(root / fs.LABELS_PATH)
     mae = monitor.live_mae(log_rows, labels)
-    drift_table = monitor.drift(features, labels, today, date.fromisoformat(champion.meta["train_end"]))
+    meta = champion.meta
+    train_start, train_end = (date.fromisoformat(meta[k]) for k in ("train_first_issue", "train_end"))
+    drift_table = monitor.drift(features, labels, today, train_start, train_end)
     n_scales_path = root / fs.N_SCALES_PATH
     scales = monitor.scale_count(pd.read_parquet(n_scales_path) if n_scales_path.exists() else None, today)
     if today <= POLLING_END:

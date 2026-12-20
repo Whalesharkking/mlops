@@ -22,8 +22,7 @@ RETRY_STATUS = frozenset({429, 500, 502, 503, 504})
 def _get(http: requests.Session, url: str, params: dict | None = None) -> requests.Response:
     """GET with retry and linear backoff on connection errors, rate limits and server errors.
 
-    Same policy as ``weather.fetch_run``, so a short outage of HiveWatch
-    does not cost the day. A 4xx other than 429 fails at once.
+    A short outage of HiveWatch does not cost the day. A 4xx other than 429 fails at once.
     """
     for attempt in range(RETRIES):
         last = attempt == RETRIES - 1

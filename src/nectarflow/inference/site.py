@@ -112,9 +112,10 @@ def status_text(status: str, latest: pd.DataFrame, info: dict, today: date) -> s
     return f"No forecast today · latest from {issued:%d.%m.%Y}, {age} day{'' if age == 1 else 's'} old"
 
 
-def typical_error(mae: pd.DataFrame) -> float | None:
-    """Model MAE of the column with the most scored forecasts."""
-    return None if mae.empty else float(mae.loc[mae["n"].idxmax(), "prediction"])
+def typical_error(mae: pd.DataFrame, version: str | None) -> float | None:
+    """MAE of the deployed version, from its column with the most scored forecasts."""
+    own = mae[mae["model_version"] == version]
+    return None if own.empty else float(own.loc[own["n"].idxmax(), "prediction"])
 
 
 def ticks(low: float, high: float) -> list[float]:
@@ -364,7 +365,7 @@ def kpis(latest: pd.DataFrame, error: float | None, drift_table: pd.DataFrame, s
             "Scales reporting",
             "n/a" if now is None else str(now),
             f"{now - before:+d} in {DRIFT_WINDOW_DAYS} days"
-            if now is not None and before
+            if now is not None and before is not None
             else "in the region",
         ),
     ]
@@ -382,7 +383,7 @@ def render(
     info: dict,
     today: date,
 ) -> str:
-    error = typical_error(mae)
+    error = typical_error(mae, info["model_version"])
     if latest.empty:
         summary, forecast, repeated = "", "<p>No forecast yet.</p>", ""
     else:

@@ -27,7 +27,7 @@ jobs:
         with:
           typst-version: ^0.15.0   # merman (Mermaid renderer) requires Typst >= 0.15
 
-      # proposal.typ is the frozen MS1 submission, its PDF is not rebuilt.
+      # proposal.typ is the frozen project proposal, its PDF is not rebuilt.
       # SOURCE_DATE_EPOCH (last commit of the source) makes the PDF reproducible,
       # so an unchanged source gives an identical PDF and no bot commit. Only the fonts
       # bundled with Typst are used, so the PDF is the same locally and in CI.
