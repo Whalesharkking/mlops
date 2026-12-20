@@ -172,12 +172,12 @@ The training pipeline reads the feature store at one pinned dataset revision, tr
 
 **Replay on real data.** No weekly run can promote within the project, so `--as-of <day>` replays the weekly run of a past day. It cuts the data to what was known on that day, so issue dates up to the day and only targets that were final then, two days before. A cut on the issue date alone would keep labels from the future. A replay registers nothing and leaves the champion alias alone, it logs the gate decision, the holdout table and the model with the MLflow run.
 
-| Replay as of | Holdout (issue dates) | Season rows | Persistence | Climatology | Challenger | Champion v1 | Gain, 95 % interval | Gate |
+| Replay | Holdout | Rows | Persistence | Climatology | Challenger | v1 | Gain [95 %] | Gate |
 |---|---|---|---|---|---|---|---|---|
-| 15.07.2026 | 19.05. to 13.07. | 495 | 0.599 | 0.462 | 0.302 | 0.301 | −0.001 (−0.010 to +0.011) | refused, not 0.01 better |
-| 30.09.2026 | 04.08. to 28.09. | 505 | 0.122 | 0.104 | 0.083 | 0.082 | −0.001 (−0.004 to +0.002) | refused, not 0.01 better |
+| 15.07.2026 | 19.05.–13.07. | 495 | 0.599 | 0.462 | 0.302 | 0.301 | −0.001 [−0.010, +0.011] | refused |
+| 30.09.2026 | 04.08.–28.09. | 505 | 0.122 | 0.104 | 0.083 | 0.082 | −0.001 [−0.004, +0.002] | refused |
 
-Season MAE in kg/day, replayed in GitHub Actions on dataset revision `822b93c` (18.12.2026) with the live champion v1, MLflow runs `train-replay-2026-07-15` and `train-replay-2026-09-30`.
+Season MAE in kg/day on the holdout issue dates, gain of the challenger over the champion v1 with its 95 % interval. Both were refused because the challenger is not 0.01 better than v1. Replayed in GitHub Actions on dataset revision `822b93c` (18.12.2026) with the live champion v1, MLflow runs `train-replay-2026-07-15` and `train-replay-2026-09-30`.
 
 The challenger knows 2026 up to 18.05. (July replay) and 03.08. (September replay) and is not better than v1, so the live system keeps v1. The gain is bootstrapped over blocks of seven issue dates. In July its interval reaches +0.011, so a gain of 0.01 can still be chance, and the gate also needs the lower end of the interval above zero. The reasons, also against a refit after the gate, are in the [MS4 summary](docs/ms4_summary.pdf).
 
