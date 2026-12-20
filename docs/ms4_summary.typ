@@ -56,7 +56,7 @@ All labels are from the MS3 editorial summary, which covers every point of both 
 ]
 
 #entry("A2", "The served model never sees 2026 (also B2)", "Changed", "59d8e92, README.md")[
-  The replay gives the number. A challenger that knows 2026 up to 18.05. or 03.08. brings no measurable gain over v1 (−0.001 kg/day in both replays), so the live system keeps v1, as the README and the video say. The refit on all data after the gate proposed by MS3 reviewer B is #status("Rejected"). The served model is the one the gate measured, and a refit would have seen seven of the eight holdout weeks of the next weekly run, so `check_unseen()` would stop the gate for eight weeks. Serving the refit while the gate keeps comparing against the measured model would avoid this, but then the live model is one no gate has seen, and no promotion can happen before the polling ends in February anyway.
+  The replay gives the number. A challenger that knows 2026 up to 18.05. or 03.08. brings no measurable gain over v1 (−0.001 kg/day in both replays), so the live system keeps v1, as the README and the video say. The refit on all data after the gate proposed by MS3 reviewer B is #status("Rejected"). The served model is the one the gate measured, and a refit would have seen seven of the eight holdout weeks of the next weekly run, so `check_unseen()` would stop the next seven weekly runs. Serving the refit while the gate keeps comparing against the measured model would avoid this, but then the live model is one no gate has seen, and no promotion can happen before the polling ends in February anyway.
 ]
 
 #entry("A3", "The 0.01 kg/day margin may be inside the noise", "Changed", "e13ae00, training/gate.py")[
@@ -64,7 +64,7 @@ All labels are from the MS3 editorial summary, which covers every point of both 
 ]
 
 #entry("E3", "One external trigger for the daily feature run", "Rejected", "README.md")[
-  No GitHub cron as fallback. GitHub starts scheduled runs hours late, the first weekly retrain 13 hours, which is why both runs moved to cron-job.org, and a late fallback could start the daily run at night before the day's weather run exists. A missed run is still reported. Both cron-job.org jobs notify when a call fails, for example on an expired token, GitHub mails when a started run fails, and the page shows the date of its forecast. A missed day loses no training data, because every run reloads the full HiveWatch history and the backfill recomputes the features.
+  No GitHub cron as fallback. GitHub starts scheduled runs hours late, the first weekly retrain 13 hours, which is why both runs moved to cron-job.org, and a late fallback could start the daily run at night before the day's weather run exists. cron-job.org notifies when a call fails and GitHub mails when a started run fails. If the account itself stops, only the forecast date on the page shows it, and a check on a GitHub cron would report it hours later at best. A missed day loses no training data, because every run reloads the full HiveWatch history and a manual backfill recomputes the features.
 ]
 
 #entry("E4", "Momentum features", "Changed", "03bc0a9, README.md")[

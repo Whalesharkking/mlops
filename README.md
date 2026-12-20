@@ -12,7 +12,7 @@
 | **MS3 summary & review response** | [docs/ms3_summary.pdf](docs/ms3_summary.pdf) |
 | **MS4 summary & review response** | [docs/ms4_summary.pdf](docs/ms4_summary.pdf) |
 | **Feature store** | [Whalesharkking/nectarflow-features](https://huggingface.co/datasets/Whalesharkking/nectarflow-features) (Hugging Face dataset) |
-| **Experiments & model registry** | MLflow on DagsHub, [experiments](https://dagshub.com/Whalesharkking/mlops/experiments) `nectarflow` and [models](https://dagshub.com/Whalesharkking/mlops/models) `nectarflow-forecast` with alias `champion`, also readable through the [registry API](https://dagshub.com/Whalesharkking/mlops.mlflow/api/2.0/mlflow/registered-models/get?name=nectarflow-forecast) |
+| **Experiments & model registry** | [MLflow on DagsHub](https://dagshub.com/Whalesharkking/mlops.mlflow/), experiments `nectarflow` and `nectarflow-inference`, registered model `nectarflow-forecast` with alias `champion`, also readable through the [registry API](https://dagshub.com/Whalesharkking/mlops.mlflow/api/2.0/mlflow/registered-models/get?name=nectarflow-forecast) |
 
 ## What it predicts
 
@@ -39,7 +39,7 @@ flowchart LR
   O --> FP
   FP["Feature pipeline<br/>daily 08:30 UTC + backfill<br/>GitHub Actions"] -->|"features + labels"| FS[("Feature store<br/>Parquet on HF Hub")]
   FS -->|"read"| TP["Training pipeline<br/>weekly, LightGBM"]
-  TP -->|"challenger"| MR[("Model registry<br/>MLflow on DagsHub")]
+  TP -->|"challenger"| MR[("Tracking + model registry<br/>MLflow on DagsHub")]
   MR -->|"load champion"| IP["Inference pipeline<br/>daily, after the features"]
   FS -.->|"features at t0"| IP
   IP -->|"forecasts, live MAE, drift"| FS
@@ -167,7 +167,7 @@ The training pipeline reads the feature store at one pinned dataset revision, tr
 - **Evaluation (`--mode eval`, manual).** An Optuna search (50 trials, seeded, with a time budget) runs on the CV of the training period. The model is then trained on the whole training period with a fixed number of rounds (median of the best CV iterations) and tested once on 2026. The chosen parameters go to [`configs/model.json`](configs/model.json). A run in Actions uploads this file as workflow artifact. The file is then committed by hand, and the weekly retrain only uses the committed version.
 - **Weekly retrain (`--mode retrain`).** The model is trained from scratch (automated stateless retraining) with the frozen parameters of `configs/model.json` on the newest revision. The last eight weeks of issue dates with final labels are the holdout, the training data ends ten days before it.
 
-**Promotion gate.** The gate compares challenger, champion and both baselines on the holdout rows whose target lies in March to September. A challenger becomes champion only if it is at least 0.01 kg/day better than the champion, the lower end of the bootstrap interval of that gain is above zero, and it is better than both baselines. Two season rules keep winter out. The holdout must end in March to September, and it must hold at least 200 rows with a target in that window. So nothing is promoted from October to February, and in March the 200 rows are reached only towards the end of the month. Polling ends on 12.02.2027, so within this project the only champion is the first one. The gate refuses the comparison if the champion was trained on a holdout day. The first champion comes from the evaluation protocol, if it beats both baselines on the 2026 season.
+**Promotion gate.** The gate compares challenger, champion and both baselines on the holdout rows whose target lies in March to September. A challenger becomes champion only if it is at least 0.01 kg/day better than the champion, the lower end of the bootstrap interval of that gain is above zero, and it is better than both baselines. Two season rules keep winter out. The holdout must end in March to September, and it must hold at least 200 rows with a target in that window. So nothing is promoted from October to February, and in March the 200 rows are reached only towards the end of the month. Polling ends on 12.02.2027, so within this project the gate promotes no champion after the first one. The gate refuses the comparison if the champion was trained on a holdout day. The first champion comes from the evaluation protocol, if it beats both baselines on the 2026 season.
 
 **Replay on real data.** No weekly run can promote within the project, so `--as-of <day>` replays the weekly run of a past day. It cuts the data to what was known on that day, so issue dates up to the day and only targets that were final then, two days before. A cut on the issue date alone would keep labels from the future. A replay registers nothing and leaves the champion alias alone, it logs the gate decision, the holdout table and the model with the MLflow run.
 
@@ -326,7 +326,7 @@ The token is stored only at cron-job.org and is the same for both jobs. To set t
 3. Add the headers `Authorization: Bearer <token>`, `Accept: application/vnd.github+json` and the body `{"ref": "main"}`.
 4. Run each job once by hand and check that a run appears in the Actions tab.
 
-cron-job.org notifies when a call fails, and GitHub mails on a failed run. A missed day loses no training data, because every run reloads the full HiveWatch history and the backfill recomputes the features.
+cron-job.org notifies when a call fails, and GitHub mails on a failed run. If the cron-job.org account itself stops, only the forecast date on the page shows it. A missed day loses no training data, because every run reloads the full HiveWatch history and a manual backfill recomputes the features.
 
 ## Tests
 
@@ -335,7 +335,7 @@ uv run pytest
 uv run ruff check . && uv run ruff format --check .
 ```
 
-Tests, lint and format check run without network in CI on every push. Fake APIs and synthetic data replace HiveWatch, Open-Meteo, the Hub and the MLflow server.
+Tests, lint and format check run without network in CI on every code push to `main` and every pull request. Fake APIs and synthetic data replace HiveWatch, Open-Meteo, the Hub and the MLflow server.
 
 | File | Checks |
 |---|---|
