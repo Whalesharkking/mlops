@@ -95,7 +95,7 @@ N_SCALES_ESTIMATE = ((date(2019, 1, 1), 50), (date(2026, 10, 17), 364))
 MLFLOW_EXPERIMENT = "nectarflow"
 MLFLOW_INFERENCE_EXPERIMENT = "nectarflow-inference"  # one run per daily inference
 
-# --- Inference and monitoring ---------------------------------------------------
+# --- Inference and monitoring --------------------------------------------------------
 # HiveWatch allows polling for the project and its grading (permission of 19.10.2026, extended
 # from 10.01.2027 to 12.02.2027). After this day the feature pipeline stops and the page keeps
 # the last forecast with a note.
@@ -105,8 +105,8 @@ POLLING_END = date(2027, 2, 12)
 # the champion's training years, in standard deviations of the reference. One value per day.
 # The same days of the year matter, because temperature and radiation change fast with the
 # season. PSI was tried first: on 28 daily values it is above 0.25 in almost every week of
-# 2026, so it would always warn. The shift stays below 0.5 in most
-# weeks and passes 1 only in clearly unusual periods, such as the hot July of 2026.
+# 2026, so it would always warn. The shift stays below 0.5 in most weeks and passes 1 only
+# in clearly unusual periods, such as the hot July of 2026.
 DRIFT_WINDOW_DAYS = 28
 DRIFT_WATCH = 0.5
 DRIFT_WARNING = 1.0

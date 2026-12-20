@@ -82,7 +82,7 @@ DEFAULT_PARAMS_PATH = Path("configs/model.json")
 
 
 def to_json(obj: Any) -> str:
-    """Strict JSON (no NaN), so strict JSON parsers can read it. NaN becomes null."""
+    """Strict JSON that any parser reads: NaN becomes null."""
 
     def clean(x):
         if isinstance(x, dict):

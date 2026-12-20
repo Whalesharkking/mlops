@@ -109,11 +109,11 @@ One row per forecast day *t0* and horizon *h*. Each row stores **two dates**, th
 | Group | Columns |
 |---|---|
 | Weather forecast for the target day (run of *t0*, mean of the four locations, local calendar day) | `tmax`, `tmin` (°C), `precip_sum` (mm), `shortwave_sum` (MJ/m²), `wind_max` (km/h), `n_hours` (hours the day is built from) |
-| Weight momentum | `mom_1d`, `mom_3d`, `mom_7d`, `mom_14d` with the net change over the last 1/3/7/14 days, **ending at t0−2** (final days only, MS1 review A1). A window with a missing or flagged day is empty, never zero |
+| Weight momentum | `mom_1d`, `mom_3d`, `mom_7d`, `mom_14d` with the net change over the last 1/3/7/14 days, **ending at t0−2** (final days only). A window with a missing or flagged day is empty, never zero |
 | Climatology | `clim_target` with the median change for the target day of year, 2019-2023, ±7 days, flagged days excluded |
 | Calendar | `doy_sin`, `doy_cos` of the target date, horizon `h` |
 
-**Data quality (MS1 review A2)**
+**Data quality**
 
 - `jump_flag` marks implausible daily changes (more than 2.5 kg in April to July, 1.0 kg otherwise), mostly snow load or faulty scales that HiveWatch's intervention filter does not catch. 56 of 2813 days since 2019 were flagged at MS2, none in the flow season. They are removed from `label_clean`, the momentum and the climatology.
 - HiveWatch averages the daily increases over all scales above 15 kg, so a scale that joins or stops does not shift the average (confirmed by e-mail).
@@ -124,7 +124,7 @@ One row per forecast day *t0* and horizon *h*. Each row stores **two dates**, th
 - Every feature row is point-in-time correct. It carries its issue date and target date and uses only what was known and final on the morning of *t0*.
 - Feature rows contain no label. Training joins `labels/labels.parquet` on `target_date` and keeps only rows with `is_final`.
 - The backfill runs the same code as the daily job.
-- The daily labels of the last 30 days are archived every day as computed on that day (`asof/labels/`), which measures how much the last days still change (MS1 review A1). The hourly series is only used in memory and is not published, as agreed with HiveWatch.
+- The daily labels of the last 30 days are archived every day as computed on that day (`asof/labels/`), which measures how much the last days still change. The hourly series is only used in memory and is not published, as agreed with HiveWatch.
 - The climatology uses only 2019-2023, so no training or test year enters it.
 
 **Split**
@@ -168,9 +168,9 @@ The training pipeline reads the feature store at one pinned dataset revision, tr
 - **Evaluation (`--mode eval`, manual).** An Optuna search (50 trials, seeded, with a time budget) runs on the CV of the training period. The model is then trained on the whole training period with a fixed number of rounds (median of the best CV iterations) and tested once on 2026. The chosen parameters go to [`configs/model.json`](configs/model.json). A run in Actions uploads this file as workflow artifact. The file is then committed by hand, and the weekly retrain only uses the committed version.
 - **Weekly retrain (`--mode retrain`).** The model is trained from scratch (automated stateless retraining) with the frozen parameters of `configs/model.json` on the newest revision. The last eight weeks of issue dates with final labels are the holdout, the training data ends ten days before it.
 
-**Promotion gate.** The gate compares challenger, champion and both baselines on the holdout rows whose target lies in March to September. A challenger becomes champion only if it is at least 0.01 kg/day better than the champion, the lower end of the bootstrap interval of that gain is above zero, and it is better than both baselines. Two season rules keep winter out (MS1 review A3). The holdout must end in March to September, and it must hold at least 200 rows with a target in that window. So nothing is promoted from October to February, and in March the 200 rows are reached only towards the end of the month. Polling ends on 12.02.2027, so within this project the only champion is the first one. The gate refuses the comparison if the champion was trained on a holdout day. The first champion comes from the evaluation protocol, if it beats both baselines on the 2026 season.
+**Promotion gate.** The gate compares challenger, champion and both baselines on the holdout rows whose target lies in March to September. A challenger becomes champion only if it is at least 0.01 kg/day better than the champion, the lower end of the bootstrap interval of that gain is above zero, and it is better than both baselines. Two season rules keep winter out. The holdout must end in March to September, and it must hold at least 200 rows with a target in that window. So nothing is promoted from October to February, and in March the 200 rows are reached only towards the end of the month. Polling ends on 12.02.2027, so within this project the only champion is the first one. The gate refuses the comparison if the champion was trained on a holdout day. The first champion comes from the evaluation protocol, if it beats both baselines on the 2026 season.
 
-**Replay on real data (MS3 review A1).** No weekly run can promote within the project, so `--as-of <day>` replays the weekly run of a past day. It cuts the data to what was known on that day, so issue dates up to the day and only targets that were final then, two days before. A cut on the issue date alone would keep labels from the future. A replay registers nothing and leaves the champion alias alone, it logs the gate decision, the holdout table and the model with the MLflow run.
+**Replay on real data.** No weekly run can promote within the project, so `--as-of <day>` replays the weekly run of a past day. It cuts the data to what was known on that day, so issue dates up to the day and only targets that were final then, two days before. A cut on the issue date alone would keep labels from the future. A replay registers nothing and leaves the champion alias alone, it logs the gate decision, the holdout table and the model with the MLflow run.
 
 | Replay as of | Holdout (issue dates) | Season rows | Persistence | Climatology | Challenger | Champion v1 | Gain, 95 % interval | Gate |
 |---|---|---|---|---|---|---|---|---|
@@ -179,7 +179,7 @@ The training pipeline reads the feature store at one pinned dataset revision, tr
 
 Season MAE in kg/day, replayed in GitHub Actions on dataset revision `822b93c` (18.12.2026) with the live champion v1, MLflow runs `train-replay-2026-07-15` and `train-replay-2026-09-30`.
 
-The challenger knows 2026 up to 18.05. (July replay) and 03.08. (September replay) and is not better than v1, so the live system keeps v1 (MS3 review A2). The gain is bootstrapped over blocks of seven issue dates. In July its interval reaches +0.011, so a gain of 0.01 can still be chance, and the gate now also needs the lower end of the interval above zero (MS3 review A3). The reasons, also against a refit after the gate, are in the [MS4 summary](docs/ms4_summary.pdf).
+The challenger knows 2026 up to 18.05. (July replay) and 03.08. (September replay) and is not better than v1, so the live system keeps v1. The gain is bootstrapped over blocks of seven issue dates. In July its interval reaches +0.011, so a gain of 0.01 can still be chance, and the gate also needs the lower end of the interval above zero. The reasons, also against a refit after the gate, are in the [MS4 summary](docs/ms4_summary.pdf).
 
 **Model artifact.** `model.txt` (LightGBM) and `model.json` with the feature columns, both targets, the training period, `train_end`, the dataset revision, the Git commit, the parameters and the scores. The inference pipeline checks its input columns against this list.
 
@@ -189,9 +189,9 @@ The challenger knows 2026 up to 18.05. (July replay) and 03.08. (September repla
 
 - The model is trained on `label_clean` and evaluated on the raw `label`, so a flagged day still counts as an error.
 - LightGBM uses the L1 objective (the metric is MAE), a fixed seed and deterministic mode. Two runs on the same revision give the same model.
-- Almost all of the gain over climatology comes from the weather forecast. `--mode ablation` retrains with the frozen config without each feature group. Without the weather the model reaches 0.249 (season 0.285), the level of climatology. Without the momentum it stays at 0.209. The momentum stays in the model all the same (MS3 review E4). The champion is trained with it, a model without it could not pass the gate before the code freeze, and one test year is little evidence for dropping it.
+- Almost all of the gain over climatology comes from the weather forecast. `--mode ablation` retrains with the frozen config without each feature group. Without the weather the model reaches 0.249 (season 0.285), the level of climatology. Without the momentum it stays at 0.209. The momentum stays in the model all the same. The champion is trained with it, a model without it could not pass the gate before the code freeze, and one test year is little evidence for dropping it.
 - The season window is March to September, not April to July as in the proposal. The gate needs the same window for its rule, and April to July would leave out March, August and September.
-- `n_scales` is not a feature, because it would be a linear guess in training and a real count in serving. As a sample weight it made the CV worse (MAE 0.188 instead of 0.184), so it is not used (MS2 review E4).
+- `n_scales` is not a feature, because it would be a linear guess in training and a real count in serving. As a sample weight it made the CV worse (MAE 0.188 instead of 0.184), so it is not used.
 
 **Result** (MLflow run `train-eval` of 29.11.2026, dataset revision `b3cb43f`, test on issue dates 01.01. to 27.11.2026, MAE in kg/day)
 
@@ -210,8 +210,8 @@ After every daily feature run the inference pipeline forecasts the next ten days
 
 | Step | Module | What it does |
 |---|---|---|
-| Forecast | [`predict.py`](src/nectarflow/inference/predict.py) | Loads the model with alias `champion` from the MLflow registry and today's ten feature rows from the newest dataset revision. Checks that all model columns are there, that h = 1…10 is complete and that the weather values are plausible. Stores the forecast with both baselines, model version, data revision and time (MS3 review E2) |
-| Monitor | [`monitor.py`](src/nectarflow/inference/monitor.py) | Live MAE per model version on forecasts whose day is final, next to both baselines on the same rows (one value is one day at one horizon). Drift per weather input and for the label, and the number of scales reporting (MS2 review E4) |
+| Forecast | [`predict.py`](src/nectarflow/inference/predict.py) | Loads the model with alias `champion` from the MLflow registry and today's ten feature rows from the newest dataset revision. Checks that all model columns are there, that h = 1…10 is complete and that the weather values are plausible. Stores the forecast with both baselines, model version, data revision and time |
+| Monitor | [`monitor.py`](src/nectarflow/inference/monitor.py) | Live MAE per model version on forecasts whose day is final, next to both baselines on the same rows (one value is one day at one horizon). Drift per weather input and for the label, and the number of scales reporting |
 | Page | [`site.py`](src/nectarflow/inference/site.py) | Writes `index.html`, `health.json`, `predictions.json` and `monitoring.json`. The page shows the next ten days with the typical error, and the last 30 measured days next to the forecast made that morning. It follows the light or dark setting of the viewer's system |
 | Deploy | [`deploy.py`](src/nectarflow/inference/deploy.py) | Uploads the folder to the Static Space in one commit, then polls the live `health.json` until it shows this deploy id and model version, otherwise the job fails |
 
@@ -234,7 +234,7 @@ gh workflow run inference.yml                                     # forecast and
 
 Tested on 09.12.2026. `set-champion v4` and a new run put v4 live (deploy `48313338839-1`), then `set-champion v1` and another run brought v1 back (deploy `48313633917-1`). Both deploys passed the smoke test.
 
-**After the project.** HiveWatch allows polling until 12.02.2027 (`POLLING_END`), after the grading. Then the feature pipeline stops and the inference writes nothing more. The first daily run after that day switches the page to the last forecast with the status `polling_ended`, then the jobs on cron-job.org are deleted, and HiveWatch allows the page to stay online (MS3 review E1). A day is measured two days later, so the live error covers target days up to two days before the last poll. The live system is judged on the backfill over 2026 plus the live weeks from December to February, there is no separate test on 2027 (MS3 review E5).
+**After the project.** HiveWatch allows polling until 12.02.2027 (`POLLING_END`), after the grading. Then the feature pipeline stops and the inference writes nothing more. The first daily run after that day switches the page to the last forecast with the status `polling_ended`, then the jobs on cron-job.org are deleted, and HiveWatch allows the page to stay online. A day is measured two days later, so the live error covers target days up to two days before the last poll. The live system is judged on the backfill over 2026 plus the live weeks from December to February, there is no separate test on 2027.
 
 ## Run it
 
@@ -260,13 +260,13 @@ uv run python -m nectarflow.features.pipeline --start 2024-03-14 --end 2026-10-3
 # without a Hugging Face account: write to DATA_DIR only
 uv run python -m nectarflow.features.pipeline --local --start 2024-03-14 --end 2024-03-20
 
-# baselines per horizon up to a fixed date, at a pinned revision (MS2 review B3)
+# baselines per horizon up to a fixed date, at a pinned revision
 uv run python -m nectarflow.training.evaluate --until 2026-11-27 --revision b3cb43fd9543d00304f448eb947d4af3509dac08
 
 # training: evaluation protocol (search, test on 2026) and the weekly retrain
 uv run python -m nectarflow.training.train --mode eval --revision b3cb43fd9543d00304f448eb947d4af3509dac08
 uv run python -m nectarflow.training.train --mode retrain
-# replay the weekly run of a past day, registers nothing (MS3 review A1)
+# replay the weekly run of a past day, registers nothing
 uv run python -m nectarflow.training.train --mode retrain --as-of 2026-09-30
 # feature ablation on 2026 with the frozen config (no MLflow needed)
 uv run python -m nectarflow.training.train --mode ablation --revision b3cb43fd9543d00304f448eb947d4af3509dac08
@@ -327,7 +327,7 @@ The token is stored only at cron-job.org and is the same for both jobs. To set t
 3. Add the headers `Authorization: Bearer <token>`, `Accept: application/vnd.github+json` and the body `{"ref": "main"}`.
 4. Run each job once by hand and check that a run appears in the Actions tab.
 
-If cron-job.org misses a day, both jobs there send a notification on a failed call and GitHub mails on a failed run, so it is reported without a second scheduler (MS3 review E3). A missed day can be filled later with the backfill.
+Both jobs on cron-job.org send a notification when a call fails, for example on an expired token, and GitHub mails on a failed run. A full outage of cron-job.org itself would go unreported, which is accepted for the few weeks of the project. A missed day can be filled later with the backfill.
 
 ## Tests
 

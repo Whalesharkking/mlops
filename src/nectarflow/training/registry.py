@@ -6,7 +6,7 @@
 
 ``MlflowRegistry`` is the real registry (MLflow Model Registry on DagsHub, registered model
 REGISTRY_COLLECTION, alias CHAMPION_ALIAS). ``LocalRegistry`` keeps the same contract in a
-plain folder, it is a test double for the tests. A model is a folder with
+plain folder and serves as a test double. A model is a folder with
 ``model.txt`` (LightGBM booster) and ``model.json`` (metadata: feature columns, targets,
 training period, data revision, Git commit, scores).
 """
