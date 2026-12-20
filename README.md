@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| **Video pitch** | Submitted as a file in the ILIAS assignment "Milestone 4 (Video)", visible only to the lecturers. Not published for privacy reasons |
+| **Video pitch** | Submitted as a file in the ILIAS assignment "Milestone 4 (Video)". Not published for privacy reasons |
 | **Live page** | [whalesharkking-nectarflow.static.hf.space](https://whalesharkking-nectarflow.static.hf.space), status and deployed model in [`health.json`](https://whalesharkking-nectarflow.static.hf.space/health.json) |
 | **Milestone** | MS4, live system (due 10.01.2027) |
 | **Proposal** | [docs/proposal.pdf](docs/proposal.pdf) |
