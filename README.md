@@ -326,7 +326,7 @@ The token is stored only at cron-job.org and is the same for both jobs. To set t
 3. Add the headers `Authorization: Bearer <token>`, `Accept: application/vnd.github+json` and the body `{"ref": "main"}`.
 4. Run each job once by hand and check that a run appears in the Actions tab.
 
-Both jobs on cron-job.org send a notification when a call fails, for example on an expired token, and GitHub mails on a failed run. A full outage of cron-job.org itself would go unreported, which is accepted for the few weeks of the project. A missed day can be filled later with the backfill.
+cron-job.org notifies when a call fails, and GitHub mails on a failed run. A missed day loses no training data, because every run reloads the full HiveWatch history and the backfill recomputes the features.
 
 ## Tests
 

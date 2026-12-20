@@ -64,7 +64,7 @@ All labels are from the MS3 editorial summary, which covers every point of both 
 ]
 
 #entry("E3", "One external trigger for the daily feature run", "Rejected", "README.md")[
-  No GitHub cron as fallback. GitHub starts scheduled runs hours late, the first weekly retrain 13 hours, which is why both runs moved to cron-job.org, and a late fallback could start the daily run at night before the day's weather run exists. A missed run is still reported. Both cron-job.org jobs notify when a call fails, for example on an expired token, GitHub mails when a started run fails, and the page shows the date of its forecast. A late check on GitHub would still report a full outage of cron-job.org itself, but I accept that gap for a project of a few more weeks.
+  No GitHub cron as fallback. GitHub starts scheduled runs hours late, the first weekly retrain 13 hours, which is why both runs moved to cron-job.org, and a late fallback could start the daily run at night before the day's weather run exists. A missed run is still reported. Both cron-job.org jobs notify when a call fails, for example on an expired token, GitHub mails when a started run fails, and the page shows the date of its forecast. A missed day loses no training data, because every run reloads the full HiveWatch history and the backfill recomputes the features.
 ]
 
 #entry("E4", "Momentum features", "Changed", "03bc0a9, README.md")[
