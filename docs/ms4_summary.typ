@@ -23,7 +23,7 @@
 
 = What changed since MS3
 
-- *What works now.* Every morning after the feature pipeline, the inference pipeline loads the model with the alias `champion` from the MLflow registry, forecasts the next ten days next to both baselines, keeps the forecast in the feature store and publishes a page on a Hugging Face Static Space. All three FTI pipelines are scheduled, so the page is updated without my laptop.
+- *What works now.* Every morning after the feature pipeline, the inference pipeline loads the model with the alias `champion` from the MLflow registry, forecasts the next ten days next to both baselines, keeps the forecast in the feature store and publishes a page on a Hugging Face Static Space. All three FTI pipelines are scheduled and run in the cloud, so the page updates itself every day.
 - *Observability.* Every forecast carries the model version, the dataset revision and the time, in the page, in `health.json` and in the store. Each inference run is logged to MLflow, so the deployed version, the live error and the drift form a time series. The live error compares the model with both baselines on days that are measured and final. The number of scales reporting is kept as a monitoring signal, as promised in the MS3 summary (MS2 review E4).
 - *Key decisions:*
   - Batch serving. The features change once a day, so a server that predicts on request would add nothing. The page is static HTML rendered by the pipeline, with no cold start and no JavaScript.
