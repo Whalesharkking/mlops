@@ -89,7 +89,7 @@ Switzerland has no independent open hive-scale source. Checked on 15.10.2026 wer
 
 - **Endpoint.** `https://single-runs-api.open-meteo.com/v1/forecast`. It serves every archived run of **ECMWF IFS HRES (9 km)** since 14.03.2024 and needs no key. The data comes from [Open-Meteo](https://open-meteo.com/) under CC BY 4.0.
 - **Run used.** The 00 UTC run for four locations (Lucerne, Schwyz, Altdorf and Sarnen). The values are averaged and aggregated from hourly to daily.
-- **Run completeness.** At 07:46 UTC the same day's 00 UTC run was only partly available (72 of 240 h). The pipeline therefore starts at 08:30 UTC, refuses to write a run with fewer than 240 hours, and polls again every 10 minutes for up to two hours (see [Schedule](#schedule)).
+- **Run completeness.** At 07:46 UTC the same day's 00 UTC run was only partly available (72 of 240 h). The pipeline therefore starts at 08:30 UTC, refuses to write a run with fewer than 240 hours, and polls again every 10 minutes for up to two hours, also while Open-Meteo answers with a rate limit (see [Schedule](#schedule)).
 
 
 ## Label & features
@@ -340,7 +340,7 @@ Tests, lint and format check run without network in CI on every code push to `ma
 | File | Checks |
 |---|---|
 | [`test_hivewatch.py`](tests/test_hivewatch.py) | Retry on outages, immediate failure on client errors |
-| [`test_weather.py`](tests/test_weather.py) | Incomplete or missing runs are rejected. Local calendar days, mean over the locations, unit conversion, the first hour does not count as zero |
+| [`test_weather.py`](tests/test_weather.py) | Incomplete, missing or rate-limited runs are rejected. Local calendar days, mean over the locations, unit conversion, the first hour does not count as zero |
 | [`test_labels.py`](tests/test_labels.py) | Midnight to midnight, the noon dip is ignored. Half-hour timestamps of 2019-2020, a missing midnight, the daylight-saving change, `is_final` after two days, the seasonal `jump_flag` |
 | [`test_compute.py`](tests/test_compute.py) | Momentum ends at t0−2, never sees non-final days, a gap makes a window empty. Climatology only from 2019-2023 and wraps around new year. Ten rows per issue date without a label |
 | [`test_quality.py`](tests/test_quality.py) | Missing-label shares and label changes from as-of snapshots |

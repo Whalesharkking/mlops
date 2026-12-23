@@ -58,3 +58,11 @@ def test_run_missing_from_archive_counts_as_incomplete():
     body = {"error": True, "reason": "The requested model run is not available. Model: ecmwf_ifs"}
     with pytest.raises(IncompleteRunError, match="not available"):
         fetch_run(date(2025, 8, 5), session=_FakeSession(_FakeResponse(400, body)))
+
+
+def test_rate_limit_after_all_retries_counts_as_incomplete(monkeypatch):
+    from nectarflow.features import weather
+
+    monkeypatch.setattr(weather.systime, "sleep", lambda s: None)
+    with pytest.raises(IncompleteRunError, match="rate limited"):
+        weather.fetch_run(date(2026, 12, 22), session=_FakeSession(_FakeResponse(429, {})))

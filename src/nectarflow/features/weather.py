@@ -27,7 +27,8 @@ def fetch_run(issue_date: date, session: requests.Session | None = None, retries
     """Hourly forecast of the 00 UTC run of ``issue_date``, one row per location and hour.
 
     Columns: ``location``, ``time`` (UTC) and the hourly variables. Raises
-    ``IncompleteRunError`` if fewer than ``FORECAST_HOURS`` hours are available.
+    ``IncompleteRunError`` if fewer than ``FORECAST_HOURS`` hours are available or the
+    request is still rate limited after all retries.
 
     Open-Meteo counts one request with four locations as about four calls (free tier:
     600 per minute, 5000 per hour). On HTTP 429 the minute window is waited out.
@@ -57,6 +58,10 @@ def fetch_run(issue_date: date, session: requests.Session | None = None, retries
             systime.sleep(10 * (attempt + 1))
             continue
         break
+    # Still rate limited after all retries. Like a run that is not published yet, the daily
+    # job then polls again later instead of failing.
+    if resp.status_code == 429:
+        raise IncompleteRunError(f"run {issue_date}: rate limited by Open-Meteo (HTTP 429)")
     # A run that is not published yet, or missing from the archive (e.g. 2025-08-05),
     # comes back as HTTP 400 with a reason. Both mean: nothing to write for this date.
     if resp.status_code == 400 and "not available" in resp.text:
